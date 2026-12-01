@@ -581,7 +581,9 @@ const Product = () => {
 
   const hasVariants = useMemo(
     () =>
-      (productData?.type === "Variable Product" &&
+      ((productData?.type === "Variable Product" ||
+       productData?.type === "Variant Product" ||
+       (Array.isArray(productData?.variants_price) && productData.variants_price.length > 0)) &&
         Array.isArray(productData?.variants) &&
         productData.variants.length > 0) ||
       resolveIsPhotoBook(productData),
@@ -848,7 +850,10 @@ const Product = () => {
           {/* Overview / description tabs */}
           <div className="bg-white rounded-xl shadow-sm p-6 border">
             <React.Suspense fallback={<div>Loading overview...</div>}>
-              <OverViewDetails data={productData} />
+              <OverViewDetails
+                key={`overview-${productId || id || location.key}`}
+                data={productData}
+              />
             </React.Suspense>
           </div>
 

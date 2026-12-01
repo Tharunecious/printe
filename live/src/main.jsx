@@ -12,6 +12,9 @@ import relativeTime from "dayjs/plugin/relativeTime";
 
 dayjs.extend(relativeTime);
 
+
+dayjs.extend(relativeTime);
+
 const root = createRoot(document.getElementById("root"));
 
 root.render(

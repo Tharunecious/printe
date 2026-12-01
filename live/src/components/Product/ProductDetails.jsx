@@ -24,7 +24,7 @@ import {
   message,
   Drawer,
   Upload,
-  
+
 } from "antd";
 import React, { useCallback, useEffect, useState, useRef, useId, useMemo } from "react";
 import { createPortal } from "react-dom";
@@ -45,6 +45,8 @@ import { IoShareSocial } from "react-icons/io5";
 import { MdOutlineMailOutline } from "react-icons/md";
 import {
   addToShoppingCart,
+  getMyShoppingCart,
+  applyCouponCode,
   getVariantPrice,
   PUBLIC_URL,
   notifyWhenAvailable,
@@ -76,6 +78,7 @@ import {
   LockOutlined,
   CheckCircleOutlined,
   CloseCircleOutlined,
+  GiftOutlined,
   LoadingOutlined,
   InboxOutlined,
   HomeOutlined,
@@ -118,7 +121,7 @@ import { GiWaxSeal } from "react-icons/gi";
 // ═════════════════════════════════════════════════════════════════════════════
 const UploadFileButton = ({
   className = "",
-  handleUploadImage = () => {},
+  handleUploadImage = () => { },
   buttonText = "Upload File",
 }) => {
   const dispatch = useDispatch();
@@ -188,9 +191,8 @@ export const CustomModal = ({
 
   return (
     <div
-      className={`fixed inset-0 !z-50 flex items-start justify-center p-2 ${topPosition} ${
-        isMobile ? "items-end" : "items-center"
-      }`}
+      className={`fixed inset-0 !z-50 flex items-start justify-center p-2 ${topPosition} ${isMobile ? "items-end" : "items-center"
+        }`}
     >
       <motion.div
         initial={{ opacity: 0 }}
@@ -203,9 +205,8 @@ export const CustomModal = ({
         initial={{ opacity: 0, scale: 0.9, y: isMobile ? 100 : 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.9, y: isMobile ? 100 : 20 }}
-        className={`relative bg-white rounded-lg shadow-xl ${
-          isMobile ? "w-full h-full rounded-b-none" : "max-h-[90vh]"
-        } overflow-hidden flex flex-col ${className}`}
+        className={`relative bg-white rounded-lg shadow-xl ${isMobile ? "w-full h-full rounded-b-none" : "max-h-[90vh]"
+          } overflow-hidden flex flex-col ${className}`}
         style={isMobile ? {} : { width }}
       >
         {title && (
@@ -899,9 +900,8 @@ const PhotoFrameOrderModal = ({ open, onClose, onConfirm, loading, productData, 
                     <span className="text-gray-400 font-normal ml-1">(optional)</span>
                   </span>
                   <span
-                    className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
-                      msgLength > 25 ? "bg-red-100 text-red-600" : "bg-amber-100 text-amber-700"
-                    }`}
+                    className={`text-xs font-semibold px-2 py-0.5 rounded-full ${msgLength > 25 ? "bg-red-100 text-red-600" : "bg-amber-100 text-amber-700"
+                      }`}
                   >
                     {msgLength}/30
                   </span>
@@ -929,11 +929,10 @@ const PhotoFrameOrderModal = ({ open, onClose, onConfirm, loading, productData, 
                 <button
                   type="button"
                   onClick={() => handleDeliveryChange("pickup")}
-                  className={`relative flex flex-col items-center gap-2 p-4 rounded-xl border-2 transition-all duration-200 ${
-                    deliveryType === "pickup"
-                      ? "border-amber-500 bg-amber-50 shadow-sm"
-                      : "border-gray-200 hover:border-amber-300 hover:bg-amber-50/50"
-                  }`}
+                  className={`relative flex flex-col items-center gap-2 p-4 rounded-xl border-2 transition-all duration-200 ${deliveryType === "pickup"
+                    ? "border-amber-500 bg-amber-50 shadow-sm"
+                    : "border-gray-200 hover:border-amber-300 hover:bg-amber-50/50"
+                    }`}
                 >
                   {deliveryType === "pickup" && (
                     <div className="absolute top-2 right-2">
@@ -941,9 +940,8 @@ const PhotoFrameOrderModal = ({ open, onClose, onConfirm, loading, productData, 
                     </div>
                   )}
                   <div
-                    className={`w-10 h-10 rounded-full flex items-center justify-center ${
-                      deliveryType === "pickup" ? "bg-amber-500 text-white" : "bg-gray-100 text-gray-500"
-                    }`}
+                    className={`w-10 h-10 rounded-full flex items-center justify-center ${deliveryType === "pickup" ? "bg-amber-500 text-white" : "bg-gray-100 text-gray-500"
+                      }`}
                   >
                     <ShopOutlined className="text-lg" />
                   </div>
@@ -959,11 +957,10 @@ const PhotoFrameOrderModal = ({ open, onClose, onConfirm, loading, productData, 
                 <button
                   type="button"
                   onClick={() => handleDeliveryChange("delivery")}
-                  className={`relative flex flex-col items-center gap-2 p-4 rounded-xl border-2 transition-all duration-200 ${
-                    deliveryType === "delivery"
-                      ? "border-amber-500 bg-amber-50 shadow-sm"
-                      : "border-gray-200 hover:border-amber-300 hover:bg-amber-50/50"
-                  }`}
+                  className={`relative flex flex-col items-center gap-2 p-4 rounded-xl border-2 transition-all duration-200 ${deliveryType === "delivery"
+                    ? "border-amber-500 bg-amber-50 shadow-sm"
+                    : "border-gray-200 hover:border-amber-300 hover:bg-amber-50/50"
+                    }`}
                 >
                   {deliveryType === "delivery" && (
                     <div className="absolute top-2 right-2">
@@ -971,9 +968,8 @@ const PhotoFrameOrderModal = ({ open, onClose, onConfirm, loading, productData, 
                     </div>
                   )}
                   <div
-                    className={`w-10 h-10 rounded-full flex items-center justify-center ${
-                      deliveryType === "delivery" ? "bg-amber-500 text-white" : "bg-gray-100 text-gray-500"
-                    }`}
+                    className={`w-10 h-10 rounded-full flex items-center justify-center ${deliveryType === "delivery" ? "bg-amber-500 text-white" : "bg-gray-100 text-gray-500"
+                      }`}
                   >
                     <HomeOutlined className="text-lg" />
                   </div>
@@ -1178,6 +1174,13 @@ export const PincodeDeliveryCalculator = ({
     }
     setIsValidatingPincode(false);
   };
+
+  useEffect(() => {
+    if (isPincodeValid && pincode.length === 6) {
+      validatePincode(pincode);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [freeDelivery]);
 
   const handlePincodeChange = (e) => {
     const value = e.target.value.replace(/\D/g, "");
@@ -1396,14 +1399,14 @@ const StockIndicator = ({ stockCount, isLimited, isSoldOut }) => {
 
   // Limited stock logic
   const count = Number(stockCount) || 0;
-  const isVeryLow  = count <= 3;
-  const isLow      = count <= 10;
+  const isVeryLow = count <= 3;
+  const isLow = count <= 10;
 
   const config = isVeryLow
-    ? { bg: "bg-red-50",    border: "border-red-300",   bar: "#ef4444", text: "text-red-700",   icon: <FireOutlined className="text-red-500 animate-pulse" />,        urgency: "🔥 Almost Gone!" }
+    ? { bg: "bg-red-50", border: "border-red-300", bar: "#ef4444", text: "text-red-700", icon: <FireOutlined className="text-red-500 animate-pulse" />, urgency: "🔥 Almost Gone!" }
     : isLow
-    ? { bg: "bg-amber-50",  border: "border-amber-300", bar: "#f59e0b", text: "text-amber-800", icon: <WarningOutlined className="text-amber-500" />,                   urgency: "⚡ Limited Stock" }
-    : { bg: "bg-blue-50",   border: "border-blue-200",  bar: "#3b82f6", text: "text-blue-700",  icon: <InfoCircleOutlined className="text-blue-400" />,                 urgency: "📦 Limited Edition" };
+      ? { bg: "bg-amber-50", border: "border-amber-300", bar: "#f59e0b", text: "text-amber-800", icon: <WarningOutlined className="text-amber-500" />, urgency: "⚡ Limited Stock" }
+      : { bg: "bg-blue-50", border: "border-blue-200", bar: "#3b82f6", text: "text-blue-700", icon: <InfoCircleOutlined className="text-blue-400" />, urgency: "📦 Limited Edition" };
 
   return (
     <motion.div
@@ -1461,7 +1464,7 @@ const ProductDetails = ({
   const dispatch = useDispatch();
   const navigate = useNavigate();
 
-  
+
   // ── Role-based base price ──────────────────────────────────────────────────
   const getRoleBasedPrice = () => {
     const product_type = _.get(data, "type", "Stand Alone Product");
@@ -1495,11 +1498,132 @@ const ProductDetails = ({
   const Gst = _.get(data, "GST", 0);
   const isSoldOut = _.get(data, "is_soldout", false);
   const isPhotoFrame = _.get(data, "is_photoframe", false);
-    const isLimited    = _.get(data, "is_limited", false);
-  const stockCounts   = _.get(data, "stock_count", 0);
+  const isLimited = _.get(data, "is_limited", false);
+  const stockCounts = _.get(data, "stock_count", 0);
 
   // Instagram reel link shown for limited-edition products
   const instagramReelUrl = "https://www.instagram.com/reel/DaSrtnqzaYm/?igsh=NThqYmRycWU3eG1t";
+
+  const isPhoneStandProduct = (() => {
+    const code =
+      data?.product_code ||
+      data?.product_codeS_NO ||
+      data?.productCode ||
+      data?.variants_price?.[0]?.product_code ||
+      data?.product_variants?.[0]?.product_code ||
+      "";
+    if (String(code).trim().toUpperCase() === "PS0511") return true;
+    if (Array.isArray(data?.variants_price)) {
+      return data.variants_price.some(
+        (vp) => String(vp?.product_code).trim().toUpperCase() === "PS0511"
+      );
+    }
+    return false;
+  })();
+  const [customizedName, setCustomizedName] = useState("");
+  const [phoneStandName, setPhoneStandName] = useState("");
+  const [phoneStandCoupon, setPhoneStandCoupon] = useState("");
+  const [appliedGiveawayCoupon, setAppliedGiveawayCoupon] = useState(null);
+  const [giveawayCouponError, setGiveawayCouponError] = useState("");
+  const [giveawayCouponLoading, setGiveawayCouponLoading] = useState(false);
+  const [isAlreadyInCart, setIsAlreadyInCart] = useState(false);
+
+  const customizationPricePerUnit = Number(data?.customization_name_price) > 0
+    ? Number(data?.customization_name_price)
+    : 10;
+
+  const hasPhoneStandCustomization = isPhoneStandProduct && Boolean(phoneStandName.trim());
+  const phoneStandCustomizationCharge = (isPhoneStandProduct && !appliedGiveawayCoupon && hasPhoneStandCustomization && quantity)
+    ? Number((customizationPricePerUnit * quantity).toFixed(2))
+    : 0;
+
+  useEffect(() => {
+    if (isPhoneStandProduct) {
+      getMyShoppingCart()
+        .then((res) => {
+          const items = _.get(res, "data.data", []);
+          const found = items.some(
+            (i) =>
+              (i.giveaway_coupon || i.phone_stand_details?.coupon_code) &&
+              (i.product_code === "PS0511" ||
+                i.product_id === data?._id ||
+                i.product_id?._id === data?._id)
+          );
+          if (found) setIsAlreadyInCart(true);
+          else setIsAlreadyInCart(false);
+        })
+        .catch(() => { });
+    }
+  }, [isPhoneStandProduct, data?._id]);
+
+  const handleApplyPhoneStandCoupon = async () => {
+    if (!phoneStandCoupon.replace(/\s+/g, '')) {
+      const errMsg = "Please enter a coupon code";
+      setGiveawayCouponError(errMsg);
+      // toast.error(errMsg);
+      message.error(errMsg);
+      return;
+    }
+    try {
+      setGiveawayCouponLoading(true);
+      setGiveawayCouponError("");
+
+      const price = Number(calculateTotalPrice()) || Number(data?.customer_product_price || 150);
+      const totalAmount = price + Number(brandingCharges || 0);
+
+      const cartItems = [
+        {
+          productId: data?._id,
+          product_id: data?._id,
+          product_code: data?.product_code || "PS0511",
+          name: data?.name || "Phone Stand",
+          price: price,
+          BrandingCharges: Number(brandingCharges || 0),
+          quantity: 1,
+        }
+      ];
+
+      const resp = await applyCouponCode({
+        code: phoneStandCoupon.replace(/\s+/g, '').toUpperCase(),
+        orderAmount: totalAmount,
+        userId: user?._id || user?.id || localStorage.getItem("guest") || "guest_giveaway",
+        cartItems,
+        userType: user?.role || "user",
+      });
+
+      if (resp?.success) {
+        const coupon = resp.data?.coupon || resp.data;
+        if (!coupon) throw new Error("Invalid coupon response");
+
+        setAppliedGiveawayCoupon(coupon);
+        setQuantity(1);
+        setCheckOutState((prev) => ({ ...prev, product_quantity: 1 }));
+        setGiveawayCouponError("");
+
+        if (coupon.discountType === 'shipping') {
+          message.success("Coupon Applied! Free Delivery activated.");
+        } else if (coupon.is_giveaway || (coupon.discountType === 'percentage' && Number(coupon.discountValue) === 100)) {
+          message.success("Coupon Applied! 100% discount applied.");
+        } else {
+          message.success(`Coupon Applied! Discount applied.`);
+        }
+      } else {
+        const errMsg = resp?.message || "Invalid coupon code";
+        setGiveawayCouponError(errMsg);
+        toast.error(errMsg);
+        message.error(errMsg);
+      }
+    } catch (err) {
+      console.error("Phone stand coupon error:", err);
+      const msg = err.response?.data?.message || err.message || "Invalid giveaway coupon code";
+      setGiveawayCouponError(msg);
+      toast.error(msg);
+      message.error(msg);
+      setAppliedGiveawayCoupon(null);
+    } finally {
+      setGiveawayCouponLoading(false);
+    }
+  };
 
   const isQrProduct = (() => {
     const name = _.get(data, "name", "");
@@ -1531,7 +1655,7 @@ const ProductDetails = ({
 
   // ── Pincode state ──────────────────────────────────────────────────────────
   const [pincode, setPincode] = useState("");
-  
+
 
   const [checkOutState, setCheckOutState] = useState({
     product_image: getFirstProductImage(data),
@@ -1907,9 +2031,48 @@ const ProductDetails = ({
     return user.role === "Corporate" || user.role === "Dealer" ? p : p * (1 + Gst / 100);
   };
 
-  const calculateTotalPrice = () => (!quantity ? 0 : (getUnitPrice() * quantity).toFixed(2));
-  const calculateTotalPricewithoutGst = () =>
-    !quantity ? 0 : (getUnitPricewithoutGst() * quantity).toFixed(2);
+  const calculateTotalPrice = () => {
+    if (!quantity) return 0;
+    const baseTotal = Number(getUnitPrice() * quantity);
+    return (baseTotal + phoneStandCustomizationCharge).toFixed(2);
+  };
+  const calculateTotalPricewithoutGst = () => {
+    if (!quantity) return 0;
+    const baseTotal = Number(getUnitPricewithoutGst() * quantity);
+    return (baseTotal + phoneStandCustomizationCharge).toFixed(2);
+  };
+
+  const couponDiscount = useMemo(() => {
+    if (!appliedGiveawayCoupon) return 0;
+    // Free shipping coupons apply to the delivery fee, not the product price
+    if (appliedGiveawayCoupon.discountType === 'shipping') return 0;
+
+    const basePrice = Number(calculateTotalPrice()) || Number(getUnitPrice()) || Number(data?.customer_product_price || 0);
+
+    if (
+      appliedGiveawayCoupon.is_giveaway ||
+      appliedGiveawayCoupon.discountType === 'giveaway' ||
+      (appliedGiveawayCoupon.discountType === 'percentage' && Number(appliedGiveawayCoupon.discountValue) === 100)
+    ) {
+      return basePrice;
+    }
+    if (appliedGiveawayCoupon.discountType === 'percentage') {
+      const pct = Number(appliedGiveawayCoupon.discountValue) || 0;
+      let disc = Number(((basePrice * pct) / 100).toFixed(2));
+      if (appliedGiveawayCoupon.maximumDiscount && disc > appliedGiveawayCoupon.maximumDiscount) {
+        disc = appliedGiveawayCoupon.maximumDiscount;
+      }
+      return Math.min(basePrice, disc);
+    }
+    if (appliedGiveawayCoupon.discountType === 'fixed') {
+      const fixedVal = Number(appliedGiveawayCoupon.discountValue) || 0;
+      return Math.min(basePrice, fixedVal);
+    }
+    if (appliedGiveawayCoupon.discountAmount) {
+      return Math.min(basePrice, Number(appliedGiveawayCoupon.discountAmount));
+    }
+    return 0;
+  }, [appliedGiveawayCoupon, calculateTotalPrice, getUnitPrice, data?.customer_product_price]);
   const calculateGstPrice = () => {
     if (!quantity) return "0.00";
     const u = getUnitPrice();
@@ -1990,6 +2153,35 @@ const ProductDetails = ({
       }
     }
 
+    if (isPhoneStandProduct) {
+      if (appliedGiveawayCoupon && isAlreadyInCart) {
+        const errMsg = "Phone Stand giveaway is already in your cart. You can only claim it once.";
+        message.error(errMsg);
+        toast.error(errMsg);
+        return false;
+      }
+      if (appliedGiveawayCoupon && !phoneStandName.trim()) {
+        const errMsg = "Please enter name to be customized";
+        message.error(errMsg);
+        return false;
+      }
+      if (!appliedGiveawayCoupon && !quantity) {
+        toast.error("Please select quantity first");
+        return false;
+      }
+    } else {
+      if (Boolean(data?.is_customization_enabled) && Boolean(data?.is_customization_mandatory) && !customizedName.trim()) {
+        const errMsg = "Please enter name to be customized";
+        message.error(errMsg);
+        toast.error(errMsg);
+        return false;
+      }
+      if (!quantity) {
+        toast.error("Please select quantity first");
+        return false;
+      }
+    }
+
     if (_.isEmpty(user)) {
       localStorage.setItem("redirect_url", _.get(data, "seo_url", ""));
       toast.error("Please Login");
@@ -2013,23 +2205,63 @@ const ProductDetails = ({
     const userPhone = user.phone || user.phoneNumber || user.mobile || null;
     const userEmail = user.email || null;
 
+    let finalTotal = Number(calculateTotalPrice());
+    let finalTotalWithoutGst = Number(calculateTotalPricewithoutGst());
+    let calculatedCgst = Number(Gst / 2);
+    let calculatedSgst = Number(Gst / 2);
+    let resolvedBranding = brandingCharges;
+    let resolvedQty = quantity || 1;
+
+    const effectiveDiscount = appliedGiveawayCoupon ? couponDiscount : 0;
+    if (appliedGiveawayCoupon) {
+      if (appliedGiveawayCoupon.discountType === 'shipping') {
+        // shipping handled via FreeDelivery
+      } else if (appliedGiveawayCoupon.is_giveaway || effectiveDiscount >= finalTotal) {
+        finalTotal = 0;
+        finalTotalWithoutGst = 0;
+        calculatedCgst = 0;
+        calculatedSgst = 0;
+        resolvedBranding = 0;
+        resolvedQty = 1;
+      } else {
+        finalTotal = Math.max(0, Number((finalTotal - effectiveDiscount).toFixed(2)));
+        finalTotalWithoutGst = Math.max(0, Number((finalTotalWithoutGst - effectiveDiscount).toFixed(2)));
+        resolvedQty = 1;
+      }
+    }
+
     const baseCartPayload = {
       ...checkOutState,
+      product_quantity: resolvedQty,
+      quantity: resolvedQty,
       selected_platforms: selectedPlatforms,
       platform_links: selectedPlatformLinks,
       is_qr_product: isQrProduct,
       is_photo_frame: isPhotoFrame,
-      sgst: Number(Gst / 2),
-      cgst: Number(Gst / 2),
+      sgst: calculatedSgst,
+      cgst: calculatedCgst,
       MRP_savings: calculateMRPSavings(),
       TotalSavings: calculateTotalSavings(),
-      FreeDelivery: freeDelivery,
-      DeliveryCharges: deliveryCharges,       // inside Tamil Nadu rate
-      out_of_tn_charge: outOfTNCharge,        // ✅ outside Tamil Nadu rate
-      BrandingCharges: brandingCharges,       // ✅ flat, one-time branding charge for this quantity tier
-      noCustomtation: noDesignUpload,
-      final_total: Number(calculateTotalPrice()),
-      final_total_withoutGst: Number(calculateTotalPricewithoutGst()),
+      FreeDelivery: Boolean(freeDelivery || appliedGiveawayCoupon?.discountType === 'shipping'),
+      DeliveryCharges: appliedGiveawayCoupon?.discountType === 'shipping' ? 0 : deliveryCharges,       // inside Tamil Nadu rate
+      out_of_tn_charge: appliedGiveawayCoupon?.discountType === 'shipping' ? 0 : outOfTNCharge,        // ✅ outside Tamil Nadu rate
+      BrandingCharges: resolvedBranding,       // ✅ flat, one-time branding charge for this quantity tier
+      noCustomtation: (data?.is_proceed_with_design === false || data?.proceed_with_design === false) || noDesignUpload,
+      final_total: finalTotal,
+      final_total_withoutGst: finalTotalWithoutGst,
+      coupon_code: appliedGiveawayCoupon?.code || "",
+      coupon_discount: effectiveDiscount,
+      coupon_details: appliedGiveawayCoupon || null,
+      customized_name: (phoneStandName.trim() || customizedName.trim() || ""),
+      customization_name_price: isPhoneStandProduct && hasPhoneStandCustomization ? customizationPricePerUnit : 0,
+      customization_charge: phoneStandCustomizationCharge,
+      giveaway_coupon: (appliedGiveawayCoupon?.is_giveaway || (appliedGiveawayCoupon?.discountType === 'percentage' && Number(appliedGiveawayCoupon?.discountValue) === 100)) ? (appliedGiveawayCoupon?.code || "") : "",
+      phone_stand_details: isPhoneStandProduct ? {
+        customized_name: (phoneStandName.trim() || customizedName.trim() || ""),
+        coupon_code: appliedGiveawayCoupon?.code || "",
+        customization_name_price: customizationPricePerUnit,
+        customization_charge: phoneStandCustomizationCharge,
+      } : null,
       phone_number: userPhone,
       email: userEmail,
       pincode,
@@ -2042,6 +2274,7 @@ const ProductDetails = ({
         : { ...baseCartPayload, guestId, GuestId: guestId, userRole: token };
 
     const result = await addToShoppingCart(cartPayload);
+    setIsAlreadyInCart(true);
 
     Swal.fire({
       title: "Product Added To Cart",
@@ -2183,11 +2416,10 @@ const ProductDetails = ({
             return (
               <div
                 key={item.value}
-                className={`flex justify-between p-3 rounded-xl cursor-pointer transition-all duration-200 border-2 ${
-                  isSelected
-                    ? "border-blue-500 bg-blue-50 shadow-sm"
-                    : "border-gray-100 hover:border-blue-300 hover:bg-blue-50"
-                }`}
+                className={`flex justify-between p-3 rounded-xl cursor-pointer transition-all duration-200 border-2 ${isSelected
+                  ? "border-blue-500 bg-blue-50 shadow-sm"
+                  : "border-gray-100 hover:border-blue-300 hover:bg-blue-50"
+                  }`}
                 onClick={() => handleQuantitySelect(item.value)}
               >
                 <div className="flex-1">
@@ -2415,87 +2647,92 @@ const ProductDetails = ({
               </motion.a>
             )}
           </div>
-        
+
 
           <div className="w-full md:w-auto flex flex-col md:flex-row items-start md:items-center gap-3 md:relative">
-          {/* Mobile price */}
-<div className="md:hidden flex flex-row-reverse items-center gap-3 w-full justify-between my-2">
-  <button
-    onClick={handleNativeShare}
-    className="bg-[#f2c41a] text-black p-3 rounded-full shadow-md transition-all duration-300"
-  >
-    <IoShareSocial />
-  </button>
-  <motion.div
-    animate={{ scale: [1, 1.15, 1] }}
-    transition={{ duration: 1.5, repeat: Infinity, repeatType: "loop", ease: "easeInOut" }}
-    className="bg-gradient-to-br from-green-500 to-green-600 rounded-md px-4 py-2 shadow-md"
-  >
-    <div className="flex items-center gap-3">
-      {/* Left: stacked strikethrough prices */}
-      <div className="flex flex-col gap-0.5">
-        {Number(isPhotoBook ? getMRPUnitPrice() : _.get(data, "MRP_price", 0)) > Number(getUnitPrice()) && (
-          <span className="text-white/70 text-xs line-through leading-tight whitespace-nowrap">
-            {formatPrice(Number(isPhotoBook ? getMRPUnitPrice() : _.get(data, "MRP_price", 0)))}
-          </span>
-        )}
-        {Number(_.get(data, "offer_MRP_price", 0)) > Number(getUnitPrice()) && (
-          <span className="text-white/70 text-xs line-through leading-tight whitespace-nowrap">
-            {formatPrice(Number(_.get(data, "offer_MRP_price", 0)))}
-          </span>
-        )}
-      </div>
-      {/* Right: current price */}
-      <div className="flex flex-col items-end">
-        <h3 className="text-white text-base font-semibold leading-tight">
-          {quantity ? formatPrice(getUnitPrice()) : "Select Qty"}
-        </h3>
-        <span className="text-white/85 text-[10px] leading-none font-medium mt-0.5">
-          Inclusive of GST
-        </span>
-      </div>
-    </div>
-  </motion.div>
-</div>
+            {/* Mobile price */}
+            <div className="md:hidden flex flex-row-reverse items-center gap-3 w-full justify-between my-2">
+              <button
+                onClick={handleNativeShare}
+                className="bg-[#f2c41a] text-black p-3 rounded-full shadow-md transition-all duration-300"
+              >
+                <IoShareSocial />
+              </button>
+              <motion.div
+                animate={{ scale: [1, 1.15, 1] }}
+                transition={{ duration: 1.5, repeat: Infinity, repeatType: "loop", ease: "easeInOut" }}
+                className="bg-gradient-to-br from-green-500 to-green-600 rounded-md px-4 py-2 shadow-md"
+              >
+                <div className="flex items-center gap-3">
+                  {/* Left: stacked strikethrough prices */}
+                  <div className="flex flex-col gap-0.5">
+                    {Number(isPhotoBook ? getMRPUnitPrice() : _.get(data, "MRP_price", 0)) > Number(getUnitPrice()) && (
+                      <span className="text-white/70 text-xs line-through leading-tight whitespace-nowrap">
+                        {formatPrice(Number(isPhotoBook ? getMRPUnitPrice() : _.get(data, "MRP_price", 0)))}
+                      </span>
+                    )}
+                    {Number(_.get(data, "offer_MRP_price", 0)) > Number(getUnitPrice()) && (
+                      <span className="text-white/70 text-xs line-through leading-tight whitespace-nowrap">
+                        {formatPrice(Number(_.get(data, "offer_MRP_price", 0) || _.get(data, "variants_price[0].offer_MRP_price", 0)))}
+                      </span>
+                    )}
+                    {Number(_.get(data, "MRP_price", 0)) > Number(getUnitPrice()) && Number(_.get(data, "MRP_price", 0)) > 0 && (
+                      <span className="bg-yellow-400 text-black font-bold text-[10px] px-1.5 py-0.5 rounded leading-tight w-fit mt-0.5">
+                        {Math.round(((Number(_.get(data, "MRP_price", 0)) - Number(getUnitPrice())) / Number(_.get(data, "MRP_price", 0))) * 100)}% OFF
+                      </span>
+                    )}
+                  </div>
+                  {/* Right: current price */}
+                  <div className="flex flex-col items-end">
+                    <h3 className="text-white text-base font-semibold leading-tight">
+                      {quantity ? formatPrice(getUnitPrice() || Number(_.get(data, "customer_product_price", _.get(data, "single_product_price", _.get(data, "variants_price[0].customer_product_price", 0))))) : "Select Qty"}
+                    </h3>
+                    <span className="text-white/85 text-[10px] leading-none font-medium mt-0.5">
+                      Inclusive of GST
+                    </span>
+                  </div>
+                </div>
+              </motion.div>
+            </div>
 
-          {/* Desktop price */}
-<div className="hidden md:flex items-center gap-3 flex-col-reverse">
-  {isOutOfStock && (
-    <div className="relative top-0">
-      <AnimatedWaxSealBadge />
-    </div>
-  )}
-  <motion.div
-    animate={{ scale: [1, 1.15, 1] }}
-    transition={{ duration: 1.5, repeat: Infinity, repeatType: "loop", ease: "easeInOut" }}
-    className="bg-gradient-to-br from-green-500 to-green-600 rounded-md px-4 py-2 shadow-md"
-  >
-    <div className="flex items-center gap-3">
-      {/* Left: stacked strikethrough prices */}
-      <div className="flex flex-col gap-0.5">
-        {Number(isPhotoBook ? getMRPUnitPrice() : _.get(data, "MRP_price", 0)) > Number(getUnitPrice()) && (
-          <span className="text-white/70 text-xs line-through leading-tight whitespace-nowrap">
-            {formatPrice(Number(isPhotoBook ? getMRPUnitPrice() : _.get(data, "MRP_price", 0)))}
-          </span>
-        )}
-        {Number(_.get(data, "offer_MRP_price", 0)) > Number(getUnitPrice()) && (
-          <span className="text-white/70 text-xs line-through leading-tight whitespace-nowrap">
-            {formatPrice(Number(_.get(data, "offer_MRP_price", 0)))}
-          </span>
-        )}
-      </div>
-      {/* Right: current price */}
-      <div className="flex flex-col items-end">
-        <h3 className="text-white text-base font-semibold leading-tight">
-          {formatPrice(getUnitPrice())}
-        </h3>
-        <span className="text-white/85 text-[10px] leading-none font-medium mt-0.5">
-          Inclusive of GST
-        </span>
-      </div>
-    </div>
-  </motion.div>
-</div>
+            {/* Desktop price */}
+            <div className="hidden md:flex items-center gap-3 flex-col-reverse">
+              {isOutOfStock && (
+                <div className="relative top-0">
+                  <AnimatedWaxSealBadge />
+                </div>
+              )}
+              <motion.div
+                animate={{ scale: [1, 1.15, 1] }}
+                transition={{ duration: 1.5, repeat: Infinity, repeatType: "loop", ease: "easeInOut" }}
+                className="bg-gradient-to-br from-green-500 to-green-600 rounded-md px-4 py-2 shadow-md"
+              >
+                <div className="flex items-center gap-3">
+                  {/* Left: stacked strikethrough prices */}
+                  <div className="flex flex-col gap-0.5">
+                    {Number(isPhotoBook ? getMRPUnitPrice() : _.get(data, "MRP_price", 0)) > Number(getUnitPrice()) && (
+                      <span className="text-white/70 text-xs line-through leading-tight whitespace-nowrap">
+                        {formatPrice(Number(isPhotoBook ? getMRPUnitPrice() : _.get(data, "MRP_price", 0)) || Number(_.get(data, "variants_price[0].MRP_price", 0)))}
+                      </span>
+                    )}
+                    {Number(_.get(data, "offer_MRP_price", 0) || _.get(data, "variants_price[0].offer_MRP_price", 0)) > Number(getUnitPrice()) && (
+                      <span className="text-white/70 text-xs line-through leading-tight whitespace-nowrap">
+                        {formatPrice(Number(_.get(data, "offer_MRP_price", 0) || _.get(data, "variants_price[0].offer_MRP_price", 0)))}
+                      </span>
+                    )}
+                  </div>
+                  {/* Right: current price */}
+                  <div className="flex flex-col items-end">
+                    <h3 className="text-white text-base font-semibold leading-tight">
+                      {formatPrice(getUnitPrice() || Number(_.get(data, "customer_product_price", _.get(data, "single_product_price", _.get(data, "variants_price[0].customer_product_price", 0)))))}
+                    </h3>
+                    <span className="text-white/85 text-[10px] leading-none font-medium mt-0.5">
+                      Inclusive of GST
+                    </span>
+                  </div>
+                </div>
+              </motion.div>
+            </div>
 
             <AnimatePresence>
               {showShareMenu && (
@@ -2543,21 +2780,266 @@ const ProductDetails = ({
           </ul>
         </div>
 
+        {/* ── Phone Stand Customization & Coupon Section (PS0511) ────────── */}
+        {isPhoneStandProduct && !isOutOfStock && (
+          <div className="p-4 bg-amber-50/90 border border-amber-300 rounded-xl space-y-4 shadow-sm mb-2">
+            <div className="flex items-center gap-2">
+              <span className="text-xl">🎁</span>
+              <div>
+                <h4 className="font-bold text-gray-800 text-sm">Phone Stand Customization</h4>
+                <p className="text-xs text-gray-600">
+                  Enter your custom name below. Apply a giveaway coupon if you have one.
+                </p>
+              </div>
+            </div>
+
+            {/* Field: Name to be customized */}
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="text-xs font-semibold text-gray-700 flex items-center gap-1.5">
+                  <span>Name to be customized</span>
+                  {appliedGiveawayCoupon ? (
+                    <span className="text-red-500 font-bold">*</span>
+                  ) : (
+                    <span className="text-gray-400 font-normal text-[11px]">(Optional)</span>
+                  )}
+                </label>
+                {!appliedGiveawayCoupon && (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">
+                    Extra ₹{customizationPricePerUnit} / item
+                  </span>
+                )}
+              </div>
+              <Input
+                placeholder="Enter name to be customized on Phone Stand"
+                value={phoneStandName}
+                onKeyDown={(e) => e.stopPropagation()}
+                onChange={(e) => setPhoneStandName(e.target.value)}
+                onBlur={() => setPhoneStandName((prev) => prev.trim())}
+                className="!rounded-lg"
+                size="large"
+              />
+              {!appliedGiveawayCoupon && phoneStandName.trim() && quantity > 0 && (
+                <p className="text-xs text-amber-700 mt-1.5 font-medium">
+                  Customization charge: ₹{customizationPricePerUnit} × {quantity} = ₹{phoneStandCustomizationCharge}
+                </p>
+              )}
+            </div>
+
+            {/* Optional Field: Coupon Code */}
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">
+                Coupon Code
+              </label>
+              <div className="flex gap-2">
+                <Input
+                  placeholder="Enter your coupon here"
+                  value={phoneStandCoupon}
+                  onChange={(e) => {
+                    setPhoneStandCoupon(e.target.value.replace(/\s+/g, '').toUpperCase());
+                    setGiveawayCouponError("");
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === ' ') {
+                      e.preventDefault();
+                    }
+                    e.stopPropagation();
+                  }}
+                  disabled={!!appliedGiveawayCoupon}
+                  className="!rounded-lg uppercase font-mono font-semibold"
+                  size="large"
+                />
+                {appliedGiveawayCoupon ? (
+                  <Button
+                    danger
+                    size="large"
+                    onClick={() => {
+                      setAppliedGiveawayCoupon(null);
+                      setPhoneStandCoupon("");
+                      setGiveawayCouponError("");
+                      if (quantityOptions.length > 0) {
+                        setQuantity(Number(quantityOptions[0].value));
+                      }
+                    }}
+                  >
+                    Remove
+                  </Button>
+                ) : (
+                  <Button
+                    type="primary"
+                    size="large"
+                    className="!bg-yellow-400 !border-yellow-400 text-black font-semibold hover:!bg-yellow-500"
+                    loading={giveawayCouponLoading}
+                    onClick={handleApplyPhoneStandCoupon}
+                  >
+                    Apply
+                  </Button>
+                )}
+              </div>
+
+              {giveawayCouponError && (
+                <p className="text-xs text-red-600 font-medium mt-1.5">{giveawayCouponError}</p>
+              )}
+
+              {appliedGiveawayCoupon && (
+                <div className="mt-2.5 p-3 bg-green-50 border border-green-300 rounded-lg flex items-center justify-between text-xs text-green-800">
+                  <div>
+                    <span className="font-bold">✓ Coupon Applied ({appliedGiveawayCoupon.code})</span>
+                    <p className="text-green-700 mt-0.5">
+                      {appliedGiveawayCoupon.discountType === 'shipping'
+                        ? 'Free Delivery applied! Shipping charge is waived.'
+                        : (couponDiscount >= (Number(calculateTotalPrice()) || Number(getUnitPrice()))
+                            ? '100% Free! Quantity fixed to 1.'
+                            : `₹${couponDiscount} discount applied! Quantity fixed to 1.`)}
+                    </p>
+                  </div>
+                  <span className="font-bold text-sm text-green-700">
+                    {appliedGiveawayCoupon.discountType === 'shipping'
+                      ? 'Free Delivery'
+                      : (couponDiscount >= (Number(calculateTotalPrice()) || Number(getUnitPrice())) ? '₹0.00' : `-₹${couponDiscount}`)}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ── Product Customization Name Section (Generic products) ────────── */}
+        {!isPhoneStandProduct && Boolean(data?.is_customization_enabled) && !isOutOfStock && (
+          <div className="p-4 bg-blue-50/80 border border-blue-200 rounded-xl space-y-3 shadow-sm mb-3">
+            <div className="flex items-center gap-2">
+              <span className="text-lg">✍️</span>
+              <div>
+                <h4 className="font-bold text-gray-800 text-sm">Customization Name</h4>
+                <p className="text-xs text-gray-600">
+                  {data?.is_customization_mandatory
+                    ? "Please enter the name to be customized on this product."
+                    : "Enter the name to be customized on this product (optional)."}
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="text-xs font-semibold text-gray-700 flex items-center gap-1.5">
+                  <span>Name to be customized</span>
+                  {data?.is_customization_mandatory ? (
+                    <span className="text-red-500 font-bold">* (Required)</span>
+                  ) : (
+                    <span className="text-gray-400 font-normal text-[11px]">(Optional)</span>
+                  )}
+                </label>
+              </div>
+              <Input
+                placeholder="Enter name to be customized"
+                value={customizedName}
+                onKeyDown={(e) => e.stopPropagation()}
+                onChange={(e) => setCustomizedName(e.target.value)}
+                onBlur={() => setCustomizedName((prev) => prev.trim())}
+                className="!rounded-lg"
+                size="large"
+                maxLength={100}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* ── Coupon Code Section for Generic products ────────── */}
+        {!isPhoneStandProduct && Boolean(data?.is_coupon_enabled) && !isOutOfStock && (
+          <div className="mt-4 p-4 bg-amber-50/60 border border-amber-200 rounded-xl mb-3">
+            <div className="flex items-center gap-2 mb-2">
+              <GiftOutlined className="text-amber-600" />
+              <span className="font-semibold text-gray-800 text-sm">Have a Coupon Code?</span>
+            </div>
+            <div>
+              <div className="flex gap-2">
+                <Input
+                  placeholder="Enter coupon code"
+                  value={phoneStandCoupon}
+                  onChange={(e) => {
+                    setPhoneStandCoupon(e.target.value.replace(/\s+/g, '').toUpperCase());
+                    setGiveawayCouponError("");
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === ' ') e.preventDefault();
+                    e.stopPropagation();
+                  }}
+                  disabled={!!appliedGiveawayCoupon}
+                  className="!rounded-lg uppercase font-mono font-semibold"
+                  size="large"
+                />
+                {appliedGiveawayCoupon ? (
+                  <Button
+                    danger
+                    size="large"
+                    onClick={() => {
+                      setAppliedGiveawayCoupon(null);
+                      setPhoneStandCoupon("");
+                      setGiveawayCouponError("");
+                      if (quantityOptions.length > 0) {
+                        setQuantity(Number(quantityOptions[0].value));
+                      }
+                    }}
+                  >
+                    Remove
+                  </Button>
+                ) : (
+                  <Button
+                    type="primary"
+                    size="large"
+                    className="!bg-yellow-400 !border-yellow-400 text-black font-semibold hover:!bg-yellow-500"
+                    loading={giveawayCouponLoading}
+                    onClick={handleApplyPhoneStandCoupon}
+                  >
+                    Apply
+                  </Button>
+                )}
+              </div>
+
+              {giveawayCouponError && (
+                <p className="text-xs text-red-600 font-medium mt-1.5">{giveawayCouponError}</p>
+              )}
+
+              {appliedGiveawayCoupon && (
+                <div className="mt-2.5 p-3 bg-green-50 border border-green-300 rounded-lg flex items-center justify-between text-xs text-green-800">
+                  <div>
+                    <span className="font-bold">✓ Coupon Applied ({appliedGiveawayCoupon.code})</span>
+                    <p className="text-green-700 mt-0.5">
+                      {appliedGiveawayCoupon.discountType === 'shipping'
+                        ? 'Free Delivery applied! Quantity fixed to 1.'
+                        : (couponDiscount >= (Number(calculateTotalPrice()) || Number(getUnitPrice()))
+                            ? '100% Free! Quantity fixed to 1.'
+                            : `₹${couponDiscount} discount applied! Quantity fixed to 1.`)}
+                    </p>
+                  </div>
+                  <span className="font-bold text-sm text-green-700">
+                    {appliedGiveawayCoupon.discountType === 'shipping'
+                      ? 'Free Delivery'
+                      : (couponDiscount >= (Number(calculateTotalPrice()) || Number(getUnitPrice())) ? '₹0.00' : `-₹${couponDiscount}`)}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* ── Quantity & Variants ──────────────────────────────────── */}
         <div className="w-full flex flex-col space-y-4">
-          <div className="flex flex-col md:flex-row md:items-center gap-2 space-y-2 md:space-y-0">
-            <Text strong className="block mb-2 md:mb-0 md:w-24">Quantity:</Text>
-            <Select
-              value={quantity}
-              onChange={handleQuantitySelect}
-              options={quantityOptions}
-              className="w-full md:w-[30vw]"
-              placeholder="Select quantity"
-              dropdownRender={quantityDropdownRender}
-              open={quantityDropdownVisible}
-              onDropdownVisibleChange={setQuantityDropdownVisible}
-            />
-          </div>
+          {!appliedGiveawayCoupon && (
+            <div className="flex flex-col md:flex-row md:items-center gap-2 space-y-2 md:space-y-0">
+              <Text strong className="block mb-2 md:mb-0 md:w-24">Quantity:</Text>
+              <Select
+                value={quantity}
+                onChange={handleQuantitySelect}
+                options={quantityOptions}
+                className="w-full md:w-[30vw]"
+                placeholder="Select quantity"
+                dropdownRender={quantityDropdownRender}
+                open={quantityDropdownVisible}
+                onDropdownVisibleChange={setQuantityDropdownVisible}
+              />
+            </div>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {product_type !== "Stand Alone Product" && !_.isEmpty(currentPriceSplitup) && (
@@ -2582,11 +3064,10 @@ const ProductDetails = ({
                           <div key={optionIndex} className="flex flex-col items-center">
                             <div
                               onClick={() => handleOnChangeSelectOption(option.value, index)}
-                              className={`cursor-pointer border-2 p-1 rounded transition duration-200 ${
-                                _.get(currentPriceSplitup, `[${v.variant_name}]`, "") === option.value
-                                  ? "border-blue-500 shadow-md"
-                                  : "border-gray-300 hover:border-blue-400"
-                              }`}
+                              className={`cursor-pointer border-2 p-1 rounded transition duration-200 ${_.get(currentPriceSplitup, `[${v.variant_name}]`, "") === option.value
+                                ? "border-blue-500 shadow-md"
+                                : "border-gray-300 hover:border-blue-400"
+                                }`}
                               style={{ width: "50px", height: "50px" }}
                             >
                               <img
@@ -2613,16 +3094,46 @@ const ProductDetails = ({
         <Card className="rounded-lg border-0 bg-blue-50">
           <div className="space-y-3">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
-              <Text strong className="text-gray-800">Deal Price:</Text>
+              <div className="flex items-center gap-2">
+                <Text strong className="text-gray-800">Deal Price:</Text>
+                <span className="text-xs text-green-700 bg-green-100 font-semibold px-2 py-0.5 rounded-full border border-green-200">
+                  Inclusive of GST
+                </span>
+              </div>
               <div className="text-right flex flex-col md:flex-row md:items-baseline gap-1">
-                <Text delete className="text-md text-gray-500 md:mr-2">
+                {/* <Text delete className="text-md text-gray-500 md:mr-2">
                   {formatPrice(calculateMRPTotalPrice())}
-                </Text>
-                <Title level={4} className="!m-0 !text-green-600">
-                  {quantity ? formatPrice(calculateTotalPrice()) : formatPrice(0)}
-                </Title>
+                </Text> */}
+                {appliedGiveawayCoupon && couponDiscount > 0 ? (
+                  <div className="flex items-center gap-2">
+                    <Text delete className="text-gray-500 font-semibold">{formatPrice(calculateTotalPrice())}</Text>
+                    <Title level={4} className="!m-0 !text-green-600 font-bold">
+                      {formatPrice(Math.max(0, Number((calculateTotalPrice() - couponDiscount).toFixed(2))))}
+                    </Title>
+                  </div>
+                ) : appliedGiveawayCoupon && appliedGiveawayCoupon.discountType === 'shipping' ? (
+                  <div className="flex items-center gap-2">
+                    <Title level={4} className="!m-0 !text-green-600 font-bold">
+                      {quantity ? formatPrice(calculateTotalPrice()) : formatPrice(0)}
+                    </Title>
+                    <span className="text-xs text-emerald-700 bg-emerald-100 font-semibold px-2 py-0.5 rounded-full border border-emerald-300">
+                      + Free Delivery
+                    </span>
+                  </div>
+                ) : (
+                  <Title level={4} className="!m-0 !text-green-600">
+                    {quantity ? formatPrice(calculateTotalPrice()) : formatPrice(0)}
+                  </Title>
+                )}
               </div>
             </div>
+
+            {phoneStandCustomizationCharge > 0 && (
+              <div className="flex justify-between items-center text-xs text-amber-900 bg-amber-100/70 border border-amber-300 px-3 py-1.5 rounded-lg mt-1 font-medium">
+                <span>Customization Charge ({quantity} × ₹{customizationPricePerUnit}):</span>
+                <span className="font-bold text-sm">+{formatPrice(phoneStandCustomizationCharge)}</span>
+              </div>
+            )}
 
             {isBrandingEnabled && brandingCharges > 0 && (
               <div className="flex items-center justify-between">
@@ -2670,12 +3181,14 @@ const ProductDetails = ({
                   Exclusive of all taxes for <Text strong>{quantity}</Text> Qty
                   (
                   <Text strong>
-                    {formatPrice(
-                      DISCOUNT_HELPER(
-                        discountPercentage.percentage,
-                        Number(_.get(checkOutState, "product_price", 0)),
-                      ),
-                    )}
+                    {appliedGiveawayCoupon && couponDiscount > 0
+                      ? formatPrice(Math.max(0, (Number(_.get(checkOutState, "product_price", 0)) - couponDiscount)))
+                      : formatPrice(
+                        DISCOUNT_HELPER(
+                          discountPercentage.percentage,
+                          Number(_.get(checkOutState, "product_price", 0)),
+                        ),
+                      )}
                   </Text>
                   / piece)
                 </h1>
@@ -2688,7 +3201,9 @@ const ProductDetails = ({
                   Inclusive of all taxes for <span>{quantity}</span> Qty
                   <span className="font-bold">
                     &nbsp;(
-                    {user.role === "Dealer" || user.role === "Corporate" || user.role === "bni_user" ? (
+                    {appliedGiveawayCoupon && couponDiscount > 0 ? (
+                      <>{formatPrice(Math.max(0, calculateTotalPrice() - couponDiscount))}</>
+                    ) : user.role === "Dealer" || user.role === "Corporate" || user.role === "bni_user" ? (
                       <>{formatPrice(Gst_HELPER(Gst, getUnitPrice()))}</>
                     ) : (
                       <>{formatPrice(calculateGstPrice())}</>
@@ -2730,7 +3245,7 @@ const ProductDetails = ({
                 productData={data}
                 userRole={user.role}
                 Production={processing_item}
-                freeDelivery={freeDelivery}
+                freeDelivery={Boolean(freeDelivery || appliedGiveawayCoupon?.discountType === 'shipping')}
                 onDeliveryChargeChange={handleDeliveryChargeChange}
                 onPincodeChange={handlePincodeChange}
               />
@@ -2902,7 +3417,7 @@ const ProductDetails = ({
         )}
 
         {/* ── File Upload Section ──────────────────────────────────── */}
-        {!isOutOfStock && !isPhotoFrame && (
+        {!isOutOfStock && !isPhotoFrame && !isPhoneStandProduct && (data?.is_proceed_with_design !== false && data?.proceed_with_design !== false) && (
           <div className="space-y-3">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
               <Checkbox checked={noDesignUpload} onChange={handleNoCustomization}>
@@ -3036,6 +3551,16 @@ const ProductDetails = ({
                     </Button>
                   </motion.div>
                 </motion.div>
+              ) : isPhoneStandProduct && appliedGiveawayCoupon && isAlreadyInCart ? (
+                <Button
+                  type="primary"
+                  size="large"
+                  disabled
+                  icon={<ShoppingCartOutlined />}
+                  className="!h-12 !bg-gray-300 !text-gray-600 font-semibold w-full cursor-not-allowed border-none"
+                >
+                  Already in Cart
+                </Button>
               ) : (
                 <Button
                   type="primary"

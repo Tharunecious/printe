@@ -114,7 +114,7 @@ const UserOrders = () => {
                 </Tag>
               </Tooltip>
             )}
-            {hasCoupon && discountAmount > 0 && (
+            {/* {hasCoupon && discountAmount > 0 && (
               <div>
                 <span
                   style={{
@@ -126,7 +126,7 @@ const UserOrders = () => {
                   ₹{original.toFixed(2)}
                 </span>
               </div>
-            )}
+            )} */}
           </div>
         );
       },

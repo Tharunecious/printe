@@ -473,19 +473,32 @@ const NavMenu = () => {
 
         {/* Individual Category Dropdowns */}
         {menu
-          .filter((cat) => cat.Add_to_nav)
+          .filter((cat) => cat.Add_to_nav || cat.category_active_status)
           .map((category) => {
             const visibleSubCategories = getVisibleSubcategories(category);
             const allSubCategories = getAllSubcategories(category);
             const totalProducts = _.get(category, "product_details", []);
             const hasAnyProducts = hasAnyVisibleProducts(category);
+            const categorySlug =
+              category.slug ||
+              String(category.main_category_name || "").trim().replace(/\s+/g, "-");
 
             const showAsMegaMenu =
               allSubCategories.length > 2 || totalProducts > 10;
 
-            // Don't show category if no subcategories at all
             if (allSubCategories.length === 0) {
-              return null;
+              return (
+                <div key={category._id} className="text-[16px] items-center">
+                  <div className="text-black center_div gap-x-2 text-nowrap cursor-pointer py-2 px-4 rounded-lg transition-all duration-300">
+                    <Link
+                      to={`/category/${categorySlug}`}
+                      className="center_div gap-x-2 font-bold"
+                    >
+                      {category.main_category_name}
+                    </Link>
+                  </div>
+                </div>
+              );
             }
 
             return (
@@ -507,7 +520,7 @@ const NavMenu = () => {
                   }}
                 >
                   <Link
-                    to={`/category/${category.slug}`}
+                    to={`/category/${categorySlug}`}
                     className="center_div gap-x-2 font-bold"
                   >
                     {category.main_category_name}{" "}

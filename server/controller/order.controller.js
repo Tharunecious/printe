@@ -35,6 +35,49 @@ const CreateOrder = async (req, res) => {
       return errorResponse(res, "Delivery address and cart items are required");
     }
 
+    // ── Check coupon availability on order placement ─────────────────────────
+    const couponToValidate =
+      coupenCode ||
+      (Array.isArray(cart_items) ? cart_items.find(i => i.giveaway_coupon)?.giveaway_coupon : cart_items?.giveaway_coupon) ||
+      (Array.isArray(cart_items) ? cart_items.find(i => i.phone_stand_details?.coupon_code)?.phone_stand_details?.coupon_code : cart_items?.phone_stand_details?.coupon_code);
+
+    if (couponToValidate) {
+      const Coupen = require("../modals/coupen.modals");
+      const normalizedCode = String(couponToValidate).trim().toUpperCase();
+      const couponDoc = await Coupen.findOne({ code: normalizedCode });
+      if (!couponDoc) {
+        return errorResponse(res, "Invalid coupon code");
+      }
+      if (
+        !couponDoc.isActive ||
+        (couponDoc.usageLimit !== null && couponDoc.usedCount >= couponDoc.usageLimit) ||
+        ((couponDoc.singleUse || couponDoc.usageLimit === 1 || couponDoc.is_giveaway || normalizedCode.startsWith('PHONESTAN')) && couponDoc.usedCount > 0)
+      ) {
+        return errorResponse(res, "This coupon has already been used.");
+      }
+
+      if (couponDoc.singleUse || couponDoc.usageLimit === 1 || couponDoc.is_giveaway || normalizedCode.startsWith('PHONESTAN')) {
+        const alreadyUsedOrder = await OrderDetailsSchema.findOne({
+          $or: [
+            { giveaway_coupon: normalizedCode },
+            { "phone_stand_details.coupon_code": normalizedCode },
+            { "cart_items.giveaway_coupon": normalizedCode },
+            { "coupon.code": normalizedCode },
+          ],
+          payment_status: { $in: ["completed", "success"] },
+          order_status: { $nin: ["cancelled", "Aborted"] }
+        });
+
+        if (alreadyUsedOrder) {
+          await Coupen.updateOne(
+            { code: normalizedCode },
+            { $set: { isActive: false, usedCount: Math.max(couponDoc.usedCount, 1) } }
+          );
+          return errorResponse(res, "This coupon has already been used.");
+        }
+      }
+    }
+
     const paymentDetails = {
       payment_id,
       payment_status: "completed",
@@ -137,7 +180,12 @@ const CreateOrder = async (req, res) => {
         cart_items: item,
         is_photoframe,
         delivery_to_home,
-        photo_frame_details: itemPhotoFrameDetails,  // ← now always saved
+        photo_frame_details: itemPhotoFrameDetails,
+        customized_name: item.customized_name || "",
+        customization_name_price: Number(item.customization_name_price) || 0,
+        customization_charge: Number(item.customization_charge) || 0,
+        giveaway_coupon: item.giveaway_coupon || coupenCode || "",
+        phone_stand_details: item.phone_stand_details || null,
         is_photobook,
         photobook_design_id,
         photobook_details,
@@ -163,6 +211,19 @@ const CreateOrder = async (req, res) => {
     });
 
     await Promise.all(orderPromises);
+    const couponToRedeem =
+      coupenCode ||
+      cart_items.find(i => i.giveaway_coupon)?.giveaway_coupon ||
+      cart_items.find(i => i.phone_stand_details?.coupon_code)?.phone_stand_details?.coupon_code;
+    if (couponToRedeem) {
+      try {
+        const { markCouponAsUsedAtomic } = require('../controller/coupen.controller');
+        await markCouponAsUsedAtomic(couponToRedeem, id);
+        console.log(`✓ [CreateOrder] Marked coupon ${couponToRedeem} as used for user ${id}`);
+      } catch (cErr) {
+        console.error('[CreateOrder] Error marking coupon as used:', cErr.message);
+      }
+    }
     successResponse(res, "Your Order Placed Successfully");
   } catch (err) {
     console.log(err);
@@ -227,6 +288,7 @@ const CollectMyOrders = async (req, res) => {
           total_before_discount:1, payment_option:1, payment_qr_code:1,
           created_by:1, admin_notes:1, created_by_admin_id:1,
           payment_failure_reason:1, coupon:1, createdAt:1, updatedAt:1,
+          customized_name:1, customization_name_price:1, customization_charge:1, giveaway_coupon:1, phone_stand_details:1,
           order_delivery_timeline:1, user_details:1,
         },
       },
@@ -332,39 +394,87 @@ const completeOrderByVendor = async (req, res) => {
 
 const UpdateOrderStatus = async (req, res) => {
   try {
-    const { order_id, order_status, member_id } = req.body;
-    if (!order_id || !order_status || !member_id) return errorResponse(res, "Missing required fields", 400);
+    const { order_id, order_status, member_id, notes, quality_rating, quality_notes } = req.body;
+    if (!order_id || !order_status) return errorResponse(res, "Missing required fields: order_id and order_status", 400);
+    if (!isValidObjectId(order_id)) return errorResponse(res, "Invalid order ID format", 400);
 
-    const user = await AdminUsersSchema.findById(member_id);
-    if (!user) return errorResponse(res, "User not found", 404);
+    let user = null;
+    if (member_id && isValidObjectId(member_id)) {
+      user = await AdminUsersSchema.findById(member_id);
+    }
+    if (!user) {
+      user = await AdminUsersSchema.findOne({ role: "super admin" }) || await AdminUsersSchema.findOne();
+    }
 
     const currentOrder = await OrderDetailsSchema.findById(order_id);
     if (!currentOrder) return errorResponse(res, "Order not found", 404);
 
-    const updateData = { order_status, $set: {} };
+    const setFields = { order_status };
+    if (order_status === "completed") {
+      setFields.completed_at = new Date();
+    }
+    if (order_status !== "cancelled") {
+      setFields.cancellation_requested = false;
+    }
+    if (quality_rating !== undefined) {
+      setFields.quality_rating = quality_rating;
+    }
+    if (quality_notes !== undefined) {
+      setFields.quality_notes = quality_notes;
+    }
+
     const roleFieldMapping = {
-      "accounting team": { field: "account_id",       value: member_id },
-      "designing team":  { field: "designerId",        value: member_id },
-      "quality check":   { field: "package_team_id",   value: member_id },
-      "packing team":    { field: "Quality_check_id",  value: member_id },
+      "accounting team": "account_id",
+      "designing team":  "designerId",
+      "quality check":   "package_team_id",
+      "packing team":    "Quality_check_id",
     };
-    if (roleFieldMapping[user.role]) updateData.$set[roleFieldMapping[user.role].field] = roleFieldMapping[user.role].value;
+    if (user && roleFieldMapping[user.role]) {
+      setFields[roleFieldMapping[user.role]] = user._id;
+    }
 
-    const updatedOrder = await OrderDetailsSchema.findByIdAndUpdate(order_id, updateData, { new: true });
-    const assignedByUser = await AdminUsersSchema.findById(user._id);
+    const updatedOrder = await OrderDetailsSchema.findByIdAndUpdate(
+      order_id,
+      { $set: setFields },
+      { new: true }
+    );
 
-    await orderdeliverytimelineSchema.create({
-      order_id, order_status: updatedOrder.order_status,
-      changed_by: user._id, changed_by_name: user.name, changed_by_role: user.role,
-      notes: `Order status changed from ${currentOrder.order_status} to ${order_status} by ${user.name}`,
-      team_participation: {
-        [user.role]: { user_id: user._id, name: user.name, role: user.role, action: "processed",
-          assigned_by: user._id, assigned_by_name: assignedByUser ? assignedByUser.name : user.name },
-      },
-    });
+    const userName = user?.name || "Admin";
+    const userRole = user?.role || "super admin";
+    const userId = user?._id || null;
 
-    try { await orderStatusMail({ ...updatedOrder._doc }); } catch (e) { console.error("Email failed:", e); }
-    return successResponse(res, "Order status updated successfully");
+    try {
+      await orderdeliverytimelineSchema.create({
+        order_id,
+        order_status: updatedOrder.order_status,
+        changed_by: userId,
+        changed_by_name: userName,
+        changed_by_role: userRole,
+        notes: notes || `Order status changed from ${currentOrder.order_status} to ${order_status} by ${userName}`,
+        team_participation: {
+          [userRole]: {
+            user_id: userId,
+            name: userName,
+            role: userRole,
+            action: order_status === "completed" ? "completed" : "processed",
+            assigned_by: userId,
+            assigned_by_name: userName,
+          },
+        },
+      });
+    } catch (timelineErr) {
+      console.warn("Timeline recording error (non-fatal):", timelineErr);
+    }
+
+    try {
+      if (updatedOrder) {
+        await orderStatusMail({ ...updatedOrder._doc });
+      }
+    } catch (e) {
+      console.error("Email failed:", e);
+    }
+
+    return successResponse(res, "Order status updated successfully", updatedOrder);
   } catch (err) {
     console.error("Error updating order status:", err);
     return errorResponse(res, "Internal server error", 500);

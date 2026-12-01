@@ -34,8 +34,9 @@ import {
 } from 'react-icons/fa';
 import { useSelector } from 'react-redux';
 import { useNavigate, useLocation } from 'react-router-dom';
+import { message } from 'antd';
 import _ from 'lodash';
-import { applyCouponCode } from '../../helper/api_helper';
+import { applyCouponCode, getMyShoppingCart } from '../../helper/api_helper';
 import { initiateCCAvenuePayment } from './pay/utils/payment';
 import { formatBookSizeInches } from '../../helper/photobookSizeHelper';
 
@@ -137,21 +138,100 @@ const isTamilNaduState = (state) => {
   return n === 'tamilnadu' || n === 'tn';
 };
 
-const getItemDeliveryCharge = (item, isTamilNadu) => {
-  if (item.FreeDelivery) return 0;
+const isInsideTamilNadu = (state, pincode) => {
+  const pin = String(pincode || '').trim();
+  if (pin.length >= 3) {
+    const prefix = parseInt(pin.substring(0, 3), 10);
+    // Tamil Nadu & Puducherry PIN codes start with 600 through 649
+    if (prefix >= 600 && prefix <= 649) return true;
+  }
+  if (state) {
+    const s = String(state).trim().toLowerCase().replace(/[\s_.-]+/g, '');
+    if (s.includes('tamilnadu') || s === 'tn') return true;
+  }
+  return false;
+};
+
+const getRoleFields = (role) => {
+  switch (role) {
+    case 'Dealer':
+      return {
+        quantity: 'Dealer_quantity',
+        discount: 'Dealer_discount',
+        freeDelivery: 'free_delivery_dealer',
+        deliveryCharges: 'delivery_charges_dealer',
+        deliveryChargesOuterTN: 'delivery_charges_dealer_outer_tn',
+      };
+    case 'Corporate':
+      return {
+        quantity: 'Corporate_quantity',
+        discount: 'Corporate_discount',
+        freeDelivery: 'free_delivery_corporate',
+        deliveryCharges: 'delivery_charges_corporate',
+        deliveryChargesOuterTN: 'delivery_charges_corporate_outer_tn',
+      };
+    default:
+      return {
+        quantity: 'Customer_quantity',
+        discount: 'Customer_discount',
+        freeDelivery: 'free_delivery_customer',
+        deliveryCharges: 'delivery_charges_customer',
+        deliveryChargesOuterTN: 'delivery_charges_customer_outer_tn',
+      };
+  }
+};
+
+const getItemDeliveryCharge = (item, isTamilNadu, userRole = 'Customer') => {
   if (isPhotoFrame(item)) {
     if (getPickupFromOffice(item)) return 0;
     if (!getDeliveryToHome(item)) return 0;
   }
-  if (!isTamilNadu) {
-    const out = Number(item.out_of_tn_charge);
-    return out > 0 ? out : 100;
+
+  const roleFields = getRoleFields(userRole);
+  const quantityDiscounts = item.quantity_discount_splitup || [];
+  const currentQty = Number(item.product_quantity || item.quantity || 1);
+
+  let matchedTier = null;
+  if (currentQty && quantityDiscounts.length > 0) {
+    const sorted = [...quantityDiscounts]
+      .filter((tier) => tier[roleFields.quantity] && Number(tier[roleFields.quantity]) <= currentQty)
+      .sort((a, b) => Number(b[roleFields.quantity]) - Number(a[roleFields.quantity]));
+    matchedTier = sorted[0] || quantityDiscounts[0];
+  } else if (quantityDiscounts.length > 0) {
+    matchedTier = quantityDiscounts[0];
   }
-  return Number(item.DeliveryCharges) || 0;
+
+  const isFreeDelivery = Boolean(
+    item.FreeDelivery ||
+    (matchedTier && matchedTier[roleFields.freeDelivery])
+  );
+  if (isFreeDelivery) return 0;
+
+  // Inside TN rate:
+  const insideTN = matchedTier && matchedTier[roleFields.deliveryCharges] !== undefined && matchedTier[roleFields.deliveryCharges] !== ''
+    ? Number(matchedTier[roleFields.deliveryCharges])
+    : (item.DeliveryCharges !== undefined && Number(item.DeliveryCharges) > 0 ? Number(item.DeliveryCharges) : 100);
+
+  if (isTamilNadu) {
+    return insideTN;
+  }
+
+  // Outside TN rate:
+  const outerTNRaw =
+    matchedTier?.[roleFields.deliveryChargesOuterTN] ??
+    (item.out_of_tn_charge && Number(item.out_of_tn_charge) > 0 ? item.out_of_tn_charge : null) ??
+    item.delivery_charges_outer_tn ??
+    item.delivery_charges_customer_outer_tn;
+
+  if (outerTNRaw !== undefined && outerTNRaw !== null && outerTNRaw !== '' && Number(outerTNRaw) > 0) {
+    return Number(outerTNRaw);
+  }
+
+  return insideTN > 0 ? insideTN + 50 : 150;
 };
 
-const getTotalDeliveryCharge = (cartData, isTamilNadu) =>
-  _.sum(cartData.map((i) => getItemDeliveryCharge(i, isTamilNadu)));
+const getTotalDeliveryCharge = (cartData, isTamilNadu, userRole = 'Customer') =>
+  _.sum(cartData.map((i) => getItemDeliveryCharge(i, isTamilNadu, userRole)));
 
 // ─── Design atoms ──────────────────────────────────────────────────────────────
 
@@ -238,54 +318,86 @@ const iStyle = (hasIcon = true, overrides = {}) => ({
 });
 
 // ─── Pricing helpers ──────────────────────────────────────────────────────────
-// subtotal → discount off subtotal (skipped for shipping coupons) → GST on
-// discounted base → + delivery (waived entirely for shipping coupons) = total
-const calcPrices = (cartData, appliedCoupon, paymentOption, isTamilNaduDelivery) => {
-  const subtotal    = _.sum(cartData.map((i) => Number(i.final_total_withoutGst) || Number(i.final_total) || 0));
-  const rawDelivery = getTotalDeliveryCharge(cartData, isTamilNaduDelivery);
+// Subtotal already includes GST, so no additional predefined 18% GST is added.
+const calcPrices = (cartData, appliedCoupon, paymentOption, isTamilNaduDelivery, hasValidPincode, userRole = 'Customer') => {
+  // Check if cart has coupon applied on items
+  const itemCouponsDiscount = _.sum(cartData.map((i) => Number(i.coupon_discount || 0)));
+  const hasItemShippingCoupon = cartData.some((i) => i.FreeDelivery || i.coupon_details?.discountType === 'shipping');
 
-  const isShippingCoupon = appliedCoupon?.discountType === 'shipping';
+  // Pre-coupon subtotal: sum of final_total plus coupon_discount
+  const subtotal = _.sum(cartData.map((i) => {
+    const itemFinal = Number(i.final_total) || Number(i.final_total_withoutGst) || 0;
+    const itemDiscount = Number(i.coupon_discount || 0);
+    if (itemFinal === 0 && (i.giveaway_coupon || i.phone_stand_details?.coupon_code)) {
+      return (Number(i.product_price || 0) * (i.product_quantity || 1)) + Number(i.BrandingCharges || 0);
+    }
+    return itemFinal + itemDiscount;
+  }));
 
-  // Shipping-type coupons waive delivery charges — they never discount the
-  // item subtotal, so `discount` (subtotal discount) is 0 in that case.
-  const discount           = isShippingCoupon ? 0 : (appliedCoupon ? Number(appliedCoupon.discountAmount || 0) : 0);
+  const isShippingCoupon = Boolean(appliedCoupon?.discountType === 'shipping' || hasItemShippingCoupon);
+
+  const isAllFreeDelivery = isShippingCoupon || (cartData.length > 0 && cartData.every((i) =>
+    i.FreeDelivery || getItemDeliveryCharge(i, isTamilNaduDelivery, userRole) === 0
+  ));
+
+  // Normal standard delivery charges for this address (based on pincode)
+  const standardDelivery = hasValidPincode ? getTotalDeliveryCharge(cartData, isTamilNaduDelivery, userRole) : null;
+
+  // Actual delivery fee charged
+  const delivery = isAllFreeDelivery ? 0 : (standardDelivery !== null ? standardDelivery : 0);
+  const deliveryDiscount = isShippingCoupon && standardDelivery !== null ? standardDelivery : 0;
+
+  let discount = 0;
+  if (!isShippingCoupon) {
+    if (appliedCoupon?.discountAmount) {
+      discount = Number(appliedCoupon.discountAmount);
+    } else if (appliedCoupon?.discountType === 'percentage' && appliedCoupon?.discountValue) {
+      discount = (subtotal * Number(appliedCoupon.discountValue)) / 100;
+      if (appliedCoupon.maximumDiscount && discount > appliedCoupon.maximumDiscount) {
+        discount = appliedCoupon.maximumDiscount;
+      }
+    } else if (appliedCoupon?.discountType === 'fixed' && appliedCoupon?.discountValue) {
+      discount = Math.min(subtotal, Number(appliedCoupon.discountValue));
+    } else if (itemCouponsDiscount > 0) {
+      discount = itemCouponsDiscount;
+    }
+  }
+
   const discountedSubtotal = Math.max(0, subtotal - discount);
-  const tax                = discountedSubtotal * 0.18;
+  const tax = 0; // Subtotal already includes GST
 
-  const delivery         = isShippingCoupon ? 0 : rawDelivery;
-  const deliveryDiscount = isShippingCoupon ? rawDelivery : 0; // amount saved on delivery
-
-  const total               = discountedSubtotal + tax + delivery;
-  const totalBeforeDiscount = subtotal + subtotal * 0.18 + rawDelivery;
-  const payable             = paymentOption === 'half' ? Math.ceil(total * 0.5) : total;
+  const total = discountedSubtotal + (isAllFreeDelivery || hasValidPincode ? delivery : 0);
+  const totalBeforeDiscount = subtotal + (standardDelivery !== null ? standardDelivery : 0);
+  const payable = paymentOption === 'half' ? Math.ceil(total * 0.5) : total;
 
   return {
     subtotal, discount, discountedSubtotal, tax,
-    delivery, rawDelivery, deliveryDiscount, isShippingCoupon,
+    delivery, standardDelivery, deliveryDiscount, isShippingCoupon,
     total, totalBeforeDiscount, payable,
+    hasValidPincode, isAllFreeDelivery,
   };
 };
 
 // ─── Main component ────────────────────────────────────────────────────────────
 const NewCheckout = () => {
-  const { user }     = useSelector((s) => s.authSlice);
-  const location     = useLocation();
-  const navigate     = useNavigate();
+  const { user } = useSelector((s) => s.authSlice);
+  const location = useLocation();
+  const navigate = useNavigate();
   const selectedProducts = location.state?.selectedProducts || [];
 
-  const [loading, setLoading]             = useState(false);
-  const [error, setError]                 = useState('');
-  const [couponCode, setCouponCode]       = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [couponCode, setCouponCode] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState(null);
   const [couponLoading, setCouponLoading] = useState(false);
-  const [couponError, setCouponError]     = useState('');
-  const [acceptTerms, setAcceptTerms]     = useState(false);
-  const [paymentOption]                   = useState('full');   // extend if half-pay needed
-  const [cartData, setCartData]           = useState([]);
-  const [gstNo, setGstNo]                 = useState(user?.gst_no || '');
+  const [couponError, setCouponError] = useState('');
+  const [acceptTerms, setAcceptTerms] = useState(false);
+  const [paymentOption] = useState('full');   // extend if half-pay needed
+  const [cartData, setCartData] = useState([]);
+  const [gstNo, setGstNo] = useState(user?.gst_no || '');
   const [selectedAddress, setSelectedAddress] = useState(0);
-  const [pincodeLoading, setPincodeLoading]   = useState(false);
-  const [pincodeError, setPincodeError]       = useState('');
+  const [pincodeLoading, setPincodeLoading] = useState(false);
+  const [pincodeError, setPincodeError] = useState('');
   const [pincodeResolved, setPincodeResolved] = useState(false);
 
   const [formData, setFormData] = useState({
@@ -295,19 +407,77 @@ const NewCheckout = () => {
   });
   const [fieldErrors, setFieldErrors] = useState({});
 
-  const addresses          = _.get(user, 'addresses', []);
-  const isTN               = isTamilNaduState(formData.state);
-  const calc               = calcPrices(cartData, appliedCoupon, paymentOption, isTN);
-  const pincodeTimer       = useRef(null);
+  const addresses = _.get(user, 'addresses', []);
+  const hasValidPincode = /^\d{6}$/.test(String(formData.pincode || '').trim());
+  const isTN = hasValidPincode ? isInsideTamilNadu(formData.state, formData.pincode) : false;
+  const calc = calcPrices(cartData, appliedCoupon, paymentOption, isTN, hasValidPincode, user?.role);
+  const pincodeTimer = useRef(null);
 
   // Guards
   useEffect(() => { if (!user?.name) navigate('/login'); }, [user?.name, navigate]);
-  useEffect(() => { if (selectedProducts.length > 0) setCartData(selectedProducts); }, [selectedProducts]);
+  useEffect(() => {
+    const handleCartData = (items) => {
+      setCartData(items);
+      const couponItem = items.find(
+        (i) => i.coupon_code || i.giveaway_coupon || i.phone_stand_details?.coupon_code || i.coupon_details
+      );
+      if (couponItem && !appliedCoupon) {
+        const code = String(couponItem.coupon_code || couponItem.giveaway_coupon || couponItem.phone_stand_details?.coupon_code).trim().toUpperCase();
+        const details = couponItem.coupon_details || null;
+        if (details) {
+          setAppliedCoupon({
+            code,
+            discountType: details.discountType || (couponItem.giveaway_coupon ? 'percentage' : 'fixed'),
+            discountValue: details.discountValue ?? (couponItem.giveaway_coupon ? 100 : 0),
+            discountAmount: Number(couponItem.coupon_discount || details.discountAmount || 0),
+            is_giveaway: Boolean(couponItem.giveaway_coupon || details.is_giveaway),
+            giveaway_product_code: details.giveaway_product_code || null,
+          });
+          setCouponCode(code);
+          setCouponError('');
+        } else if (code) {
+          const subtotal = _.sum(items.map((i) => Number(i.final_total) || Number(i.final_total_withoutGst) || 0));
+          applyCouponCode({
+            code,
+            orderAmount: subtotal || 150,
+            userId: user?._id?.toString() || user?.id || 'guest',
+            userType: user?.role || 'user',
+          }).then((resp) => {
+            if (resp?.success) {
+              const c = resp.data?.coupon || resp.data;
+              setAppliedCoupon(c);
+              setCouponCode(code);
+              setCouponError('');
+            } else {
+              const msg = resp?.message || 'This coupon has already been used.';
+              setCouponError(msg);
+              setAppliedCoupon(null);
+            }
+          }).catch((err) => {
+            const msg = err.response?.data?.message || err.message || 'This coupon has already been used.';
+            setCouponError(msg);
+            setAppliedCoupon(null);
+          });
+        }
+      }
+    };
+
+    if (selectedProducts.length > 0) {
+      handleCartData(selectedProducts);
+    } else {
+      getMyShoppingCart().then((res) => {
+        const items = _.get(res, "data.data", []);
+        if (items.length > 0) {
+          handleCartData(items);
+        }
+      }).catch(() => { });
+    }
+  }, [selectedProducts]);
 
   // Pre-fill saved address
   useEffect(() => {
     if (!addresses[selectedAddress]) return;
-    const addr  = addresses[selectedAddress];
+    const addr = addresses[selectedAddress];
     const parts = addr.street ? addr.street.split('\n') : ['', ''];
     setFormData((p) => ({
       ...p,
@@ -323,7 +493,7 @@ const NewCheckout = () => {
     if (pin.length !== 6) { setPincodeError(''); setPincodeResolved(false); return; }
     setPincodeLoading(true); setPincodeError('');
     try {
-      const res  = await fetch(`${PINCODE_API}${pin}`);
+      const res = await fetch(`${PINCODE_API}${pin}`);
       const data = await res.json();
       if (data?.[0]?.Status === 'Success' && data[0].PostOffice?.length > 0) {
         const po = data[0].PostOffice[0];
@@ -362,15 +532,15 @@ const NewCheckout = () => {
     if (!couponCode.trim()) { setCouponError('Enter a coupon code'); return; }
     try {
       setCouponLoading(true); setCouponError('');
-      const subtotal    = _.sum(cartData.map((i) => Number(i.final_total_withoutGst) || Number(i.final_total) || 0));
-      const delivery    = getTotalDeliveryCharge(cartData, isTN);
-      const orderAmount = parseFloat((subtotal + subtotal * 0.18 + delivery).toFixed(2));
-      const cartItems   = cartData.map((item) => ({
-        productId:  item.product_id?.$oid  || String(item.product_id  || item.productId  || ''),
+      const subtotal = _.sum(cartData.map((i) => Number(i.final_total) || Number(i.final_total_withoutGst) || 0));
+      const delivery = getTotalDeliveryCharge(cartData, isTN, user?.role);
+      const orderAmount = parseFloat((subtotal + delivery).toFixed(2));
+      const cartItems = cartData.map((item) => ({
+        productId: item.product_id?.$oid || String(item.product_id || item.productId || ''),
         categoryId: item.category_id?.$oid || String(item.category_id || item.categoryId || item.category || item.product_category_id || item.cat_id || ''),
         name: item.product_name || '',
         quantity: Number(item.product_quantity) || 1,
-        price: parseFloat(((Number(item.final_total_withoutGst || item.final_total) || 0) / (Number(item.product_quantity) || 1)).toFixed(2)),
+        price: parseFloat(((Number(item.final_total || item.final_total_withoutGst) || 0) / (Number(item.product_quantity) || 1)).toFixed(2)),
       }));
       const resp = await applyCouponCode({
         code: couponCode.trim().toUpperCase(), orderAmount,
@@ -397,16 +567,16 @@ const NewCheckout = () => {
 
   const discountLabel = (c) => {
     if (!c) return '';
-    return c.discountType === 'percentage'      ? `${c.discountValue || 0}% off`
-         : c.discountType === 'fixed'           ? `₹${c.discountValue || 0} off`
-         : c.discountType === 'shipping'        ? 'Free shipping'
-         : c.discountType === 'tiered_quantity' ? 'Tiered discount'
-         : 'Discount applied';
+    return c.discountType === 'percentage' ? `${c.discountValue || 0}% off`
+      : c.discountType === 'fixed' ? `₹${c.discountValue || 0} off`
+        : c.discountType === 'shipping' ? 'Free shipping'
+          : c.discountType === 'tiered_quantity' ? 'Tiered discount'
+            : 'Discount applied';
   };
 
   const discountField = (role) =>
     role === 'Dealer' ? 'Dealer_discountValue' :
-    role === 'Corporate' ? 'Corporate_discountValue' : 'Customer_discountValue';
+      role === 'Corporate' ? 'Corporate_discountValue' : 'Customer_discountValue';
 
   // Payment
   const handlePayment = async () => {
@@ -414,13 +584,108 @@ const NewCheckout = () => {
     setLoading(true); setError('');
     try {
       const orderId = `PRINTE${Date.now()}`;
-      const street  = formData.addressLine2
+      const street = formData.addressLine2
         ? `${formData.addressLine1}\n${formData.addressLine2}` : formData.addressLine1;
+      const cartItemIds = cartData.map((item) => item._id).filter(Boolean);
+
+      const giveawayItem = cartData.find((item) =>
+        item.giveaway_coupon ||
+        item.phone_stand_details?.coupon_code ||
+        item.coupon_details?.is_giveaway ||
+        item.is_giveaway
+      );
+
+      const isActualGiveaway = Boolean(
+        giveawayItem ||
+        appliedCoupon?.is_giveaway ||
+        (appliedCoupon?.code && String(appliedCoupon.code).toUpperCase().startsWith('PHONESTAN'))
+      );
+
+      const resolvedGiveawayCoupon = isActualGiveaway
+        ? (giveawayItem?.giveaway_coupon ||
+          giveawayItem?.phone_stand_details?.coupon_code ||
+          appliedCoupon?.code ||
+          '')
+        : '';
+
+      const resolvedCustomizedName =
+        giveawayItem?.customized_name ||
+        giveawayItem?.phone_stand_details?.customized_name ||
+        cartData.find(i => i.customized_name)?.customized_name ||
+        cartData.find(i => i.phone_stand_details?.customized_name)?.phone_stand_details?.customized_name ||
+        '';
+
+      const resolvedPhoneStandDetails = isActualGiveaway
+        ? (giveawayItem?.phone_stand_details || {
+          coupon_code: resolvedGiveawayCoupon,
+          customized_name: resolvedCustomizedName,
+        })
+        : null;
+
+      // Re-verify coupon availability right before payment order creation
+      const couponToVerify = appliedCoupon?.code || resolvedGiveawayCoupon;
+      if (couponToVerify) {
+        try {
+          const verifyResp = await applyCouponCode({
+            code: couponToVerify.trim().toUpperCase(),
+            orderAmount: calc.totalBeforeDiscount || calc.payable || 80,
+            userId: user?._id?.toString() || user?.id || 'guest',
+            userType: user?.role || 'user',
+          });
+          if (!verifyResp?.success) {
+            const errMsg = verifyResp?.message || 'This coupon has already been used.';
+            setError(errMsg);
+            setCouponError(errMsg);
+            setAppliedCoupon(null);
+            message.error({ content: errMsg, duration: 4, style: { marginTop: '5vh' } });
+            setLoading(false);
+            return;
+          }
+        } catch (verifyErr) {
+          const errMsg = verifyErr.response?.data?.message || verifyErr.message || 'This coupon has already been used.';
+          setError(errMsg);
+          setCouponError(errMsg);
+          setAppliedCoupon(null);
+          message.error({ content: errMsg, duration: 4, style: { marginTop: '5vh' } });
+          setLoading(false);
+          return;
+        }
+      }
+
       await initiateCCAvenuePayment({
         amount: calc.payable, order_id: orderId,
         billing_name: formData.name, billing_email: formData.email,
         billing_tel: formData.phone, currency: 'INR',
-        cart_items: cartData,
+        guestId: localStorage.getItem("guestId") || undefined,
+        cart_item_ids: cartItemIds,
+        giveaway_coupon: isActualGiveaway ? resolvedGiveawayCoupon : undefined,
+        couponCode: appliedCoupon?.code || (isActualGiveaway ? resolvedGiveawayCoupon : '') || '',
+        coupon: appliedCoupon ? {
+          code: appliedCoupon.code,
+          couponCode: appliedCoupon.code,
+          discountType: appliedCoupon.discountType,
+          discountValue: appliedCoupon.discountValue,
+          discountAmount: calc.discount,
+          is_giveaway: isActualGiveaway,
+          giveaway_product_code: isActualGiveaway ? (appliedCoupon.giveaway_product_code || 'PS0511') : null,
+        } : null,
+        subtotal: calc.subtotal,
+        discounted_subtotal: calc.discountedSubtotal,
+        tax_amount: calc.tax,
+        discount_amount: calc.discount,
+        delivery_discount: calc.deliveryDiscount,
+        total_amount: calc.total,
+        payment_type: paymentOption === 'full' ? 'Full Payment' : 'Part Payment',
+        total_before_discount: calc.totalBeforeDiscount,
+        free_delivery: Boolean(calc.isAllFreeDelivery || calc.isShippingCoupon),
+        customized_name: resolvedCustomizedName || undefined,
+        phone_stand_details: isActualGiveaway ? resolvedPhoneStandDetails : undefined,
+        cart_items: cartData.map((item) => ({
+          ...item,
+          customized_name: item.customized_name || item.phone_stand_details?.customized_name || (isActualGiveaway ? resolvedCustomizedName : '') || '',
+          giveaway_coupon: item.giveaway_coupon || item.phone_stand_details?.coupon_code || (isActualGiveaway ? resolvedGiveawayCoupon : '') || '',
+          phone_stand_details: item.phone_stand_details || (isActualGiveaway ? resolvedPhoneStandDetails : null),
+        })),
         photo_frame_details: cartData.map((item) => ({
           cart_item_id: item._id, product_id: item.product_id,
           delivery_to_home: getDeliveryToHome(item),
@@ -433,29 +698,18 @@ const NewCheckout = () => {
           street, city: formData.city, state: formData.state, pincode: formData.pincode,
         },
         user_id: user?._id, delivery_charges: calc.delivery,
-        free_delivery: calc.isShippingCoupon || cartData.every((i) => i.FreeDelivery),
         gst_no: gstNo || undefined,
-        coupon: appliedCoupon ? {
-          couponCode:    appliedCoupon.code,
-          discountType:  appliedCoupon.discountType,
-          discountValue: appliedCoupon[discountField(user.role)],
-          discountAmount: appliedCoupon.discountAmount,
-          finalAmount:   appliedCoupon.finalAmount,
-          discountTiers: appliedCoupon.discountTiers,
-          appliedTiers:  appliedCoupon.appliedTiers,
-        } : null,
-        subtotal:              calc.subtotal,
-        discounted_subtotal:   calc.discountedSubtotal,
-        tax_amount:            calc.tax,
-        discount_amount:       calc.discount,
-        delivery_discount:     calc.deliveryDiscount,
-        total_amount:          calc.total,
-        payment_type:          paymentOption,
-        total_before_discount: calc.totalBeforeDiscount,
+        created_by: 'customer',
       });
     } catch (err) {
       console.error('Payment error:', err);
-      setError(err?.message || 'Failed to process payment. Please try again.');
+      const errMsg = err?.message || 'Failed to process payment. Please try again.';
+      setError(errMsg);
+      if (errMsg.includes('already been used')) {
+        setAppliedCoupon(null);
+        setCouponError(errMsg);
+      }
+      message.error({ content: errMsg, duration: 4, style: { marginTop: '5vh' } });
       setLoading(false);
     }
   };
@@ -521,33 +775,54 @@ const NewCheckout = () => {
       </>
     );
 
-  // Build the price-breakdown rows for the order summary, handling the
-  // "shipping" coupon type as a delivery waiver rather than a subtotal cut.
+  const couponCodeText = appliedCoupon?.code || cartData.find(i => i.coupon_code)?.coupon_code || '';
+
+  // Build the price-breakdown rows for the order summary.
+  // Note: subtotal already includes GST, so predefined 18% GST row is removed.
   const summaryRows = [
-    { label: `Subtotal (${cartData.length} item${cartData.length !== 1 ? 's' : ''})`, val: `₹${calc.subtotal.toFixed(2)}` },
+    {
+      label: `Subtotal (${cartData.length} item${cartData.length !== 1 ? 's' : ''})`,
+      subLabel: 'Inclusive of GST',
+      val: `₹${calc.subtotal.toFixed(2)}`,
+    },
   ];
-  if (appliedCoupon && calc.discount > 0) {
-    summaryRows.push({ label: `Coupon — ${appliedCoupon.code}`, val: `−₹${calc.discount.toFixed(2)}`, highlight: true });
-    summaryRows.push({ label: 'Taxable amount', val: `₹${calc.discountedSubtotal.toFixed(2)}`, small: true });
+
+  if (calc.discount > 0) {
+    summaryRows.push({
+      label: `Coupon — ${couponCodeText || 'Discount'}`,
+      val: `−₹${calc.discount.toFixed(2)}`,
+      highlight: true
+    });
   }
-  summaryRows.push({ label: `GST 18%${appliedCoupon && calc.discount > 0 ? ' (on discounted price)' : ''}`, val: `₹${calc.tax.toFixed(2)}` });
 
   if (calc.isShippingCoupon) {
     summaryRows.push({
-      label: `Coupon — ${appliedCoupon.code} (Free shipping)`,
-      val: `−₹${calc.deliveryDiscount.toFixed(2)}`,
+      label: `Coupon — ${couponCodeText || 'Free Shipping'}`,
+      val: 'FREE SHIPPING',
       highlight: true,
     });
     summaryRows.push({
-      label: `Delivery${formData.state ? ` (${isTN ? 'Tamil Nadu' : 'Outstation'})` : ''}`,
+      label: `Delivery${hasValidPincode ? ` (${isTN ? 'Tamil Nadu' : 'Outside Tamil Nadu'})` : ''}`,
       val: 'FREE',
-      strikeVal: calc.rawDelivery > 0 ? `₹${calc.rawDelivery.toFixed(2)}` : null,
+      strikeVal: (calc.deliveryDiscount > 0) ? `₹${calc.deliveryDiscount.toFixed(2)}` : null,
       free: true,
+    });
+  } else if (calc.isAllFreeDelivery) {
+    summaryRows.push({
+      label: 'Delivery',
+      val: 'FREE',
+      free: true,
+    });
+  } else if (!hasValidPincode) {
+    summaryRows.push({
+      label: 'Delivery',
+      val: '—',
     });
   } else {
     summaryRows.push({
-      label: `Delivery${formData.state ? ` (${isTN ? 'Tamil Nadu' : 'Outstation'})` : ''}`,
-      val: `₹${calc.delivery.toFixed(2)}`,
+      label: `Delivery (${isTN ? 'Tamil Nadu' : 'Outside Tamil Nadu'})`,
+      val: calc.delivery === 0 ? 'FREE' : `₹${calc.delivery.toFixed(2)}`,
+      free: calc.delivery === 0,
     });
   }
 
@@ -593,8 +868,10 @@ const NewCheckout = () => {
                           <span style={{ fontFamily: 'var(--font-heading)', fontSize: 12, fontWeight: 700, color: 'var(--foreground)' }}>Address {idx + 1}</span>
                           {selectedAddress === idx && <FaCheckCircle style={{ color: 'var(--primary)', width: 12 }} />}
                         </div>
-                        <p style={{ margin: 0, fontSize: 11, color: 'var(--muted-fg)', lineHeight: 1.5,
-                          overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>
+                        <p style={{
+                          margin: 0, fontSize: 11, color: 'var(--muted-fg)', lineHeight: 1.5,
+                          overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical'
+                        }}>
                           {[addr.street, addr.city, addr.state, addr.pincode].filter(Boolean).join(', ')}
                         </p>
                       </button>
@@ -681,7 +958,7 @@ const NewCheckout = () => {
                   </Row2>
 
                   {/* TN / outstation notice */}
-                  {formData.state && (
+                  {hasValidPincode && (
                     <div style={{
                       fontSize: 12, fontWeight: 600, padding: '10px 14px',
                       borderRadius: 'var(--radius)', borderLeft: '3px solid',
@@ -690,15 +967,15 @@ const NewCheckout = () => {
                         : { background: '#FFF7ED', color: '#9A3412', borderLeftColor: '#EA580C' }),
                     }}>
                       {isTN
-                        ? '✓ Delivering within Tamil Nadu — standard rates apply'
-                        : '⚠ Outstation delivery — per-item charges apply'}
+                        ? '✓ Delivering within Tamil Nadu — standard shipping rates applied'
+                        : '⚠ Outstation delivery (Outside Tamil Nadu) — outstation shipping rates applied'}
                     </div>
                   )}
                 </div>
               </Card>
 
               {/* Coupon */}
-              <Card>
+              {/* <Card>
                 <SectionHead icon={FaTag} iconColor="var(--primary)">Coupon Code</SectionHead>
                 <div style={{ display: 'flex', gap: 10 }}>
                   <input type="text" value={couponCode}
@@ -758,7 +1035,7 @@ const NewCheckout = () => {
                     </p>
                   </div>
                 )}
-              </Card>
+              </Card> */}
 
               {/* GSTIN */}
               <Card>
@@ -801,10 +1078,15 @@ const NewCheckout = () => {
                 {/* Items list */}
                 <div>
                   {cartData.map((item, i) => {
-                    const charge  = getItemDeliveryCharge(item, isTN);
                     const isFrame = isPhotoFrame(item);
-                    const pickup  = getPickupFromOffice(item);
-                    const toHome  = getDeliveryToHome(item);
+                    const pickup = getPickupFromOffice(item);
+                    const toHome = getDeliveryToHome(item);
+                    const charge = hasValidPincode ? getItemDeliveryCharge(item, isTN, user?.role) : null;
+                    const isItemFree = Boolean(
+                      item.FreeDelivery ||
+                      (isFrame && (pickup || !toHome)) ||
+                      (hasValidPincode && charge === 0)
+                    );
                     return (
                       <div key={item._id} style={{
                         display: 'flex', gap: 12, paddingTop: 12, paddingBottom: 12,
@@ -825,20 +1107,38 @@ const NewCheckout = () => {
                               {item.photobook_details.page_count && ` • ${item.photobook_details.page_count} Pages`}
                             </p>
                           )}
-                          {isFrame && pickup && <p style={{ margin: 0, fontSize: 11, color: 'var(--success)', fontWeight: 600 }}>✓ Pickup — no delivery fee</p>}
-                          {isFrame && !pickup && !toHome && <p style={{ margin: 0, fontSize: 11, color: 'var(--success)', fontWeight: 600 }}>✓ No delivery fee</p>}
-                          {charge > 0 && calc.isShippingCoupon && (
-                            <p style={{ margin: 0, fontSize: 11, color: 'var(--success)', fontWeight: 600 }}>✓ Free delivery (coupon)</p>
-                          )}
-                          {charge > 0 && !calc.isShippingCoupon && (
-                            <p style={{ margin: 0, fontSize: 11, color: 'var(--muted-fg)', fontWeight: 500 }}>
-                              📦 +₹{charge.toFixed(2)}{!isTN ? ' (outstation)' : ''}
+                          {item.customized_name && (
+                            <p style={{ margin: '0 0 3px', fontSize: 11, color: '#1890ff', fontWeight: 700 }}>
+                              Customized: {item.customized_name}
+                              {Number(item.customization_charge) > 0 && (
+                                <span style={{ marginLeft: 6, color: '#d97706', fontWeight: 500 }}>
+                                  (+₹{Number(item.customization_charge).toFixed(2)})
+                                </span>
+                              )}
                             </p>
                           )}
-                          {item.FreeDelivery && <p style={{ margin: 0, fontSize: 11, color: 'var(--success)', fontWeight: 600 }}>✓ Free delivery</p>}
+                          {/* {item.giveaway_coupon && (
+                            <p style={{ margin: '0 0 3px', fontSize: 10, color: 'var(--success)', fontWeight: 700 }}>
+                              🎁 Giveaway: {item.giveaway_coupon} (100% Free)
+                            </p>
+                          )} */}
+                          {isItemFree && <p style={{ margin: 0, fontSize: 11, color: 'var(--success)', fontWeight: 600 }}>✓ Free delivery</p>}
+                          {!isItemFree && !hasValidPincode && (
+                            <p style={{ margin: 0, fontSize: 11, color: 'var(--muted-fg)', fontWeight: 500 }}>
+                              📦 Delivery: —
+                            </p>
+                          )}
+                          {!isItemFree && hasValidPincode && charge > 0 && calc.isShippingCoupon && (
+                            <p style={{ margin: 0, fontSize: 11, color: 'var(--success)', fontWeight: 600 }}>✓ Free delivery (coupon)</p>
+                          )}
+                          {!isItemFree && hasValidPincode && charge > 0 && !calc.isShippingCoupon && (
+                            <p style={{ margin: 0, fontSize: 11, color: 'var(--muted-fg)', fontWeight: 500 }}>
+                              📦 Delivery: ₹{charge.toFixed(2)} ({isTN ? 'Tamil Nadu' : 'Outside TN'})
+                            </p>
+                          )}
                         </div>
                         <p style={{ margin: 0, fontFamily: 'var(--font-heading)', fontWeight: 700, fontSize: 13, color: 'var(--foreground)', whiteSpace: 'nowrap' }}>
-                          ₹{Number(item.final_total_withoutGst || item.final_total).toFixed(2)}
+                          ₹{Number(item.final_total || item.final_total_withoutGst).toFixed(2)}
                         </p>
                       </div>
                     );
@@ -848,9 +1148,14 @@ const NewCheckout = () => {
                 <HR />
 
                 {/* Price breakdown */}
-                {summaryRows.map(({ label, val, highlight, small, strikeVal, free }) => (
+                {summaryRows.map(({ label, subLabel, val, highlight, small, strikeVal, free }) => (
                   <div key={label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                    <span style={{ fontSize: small ? 11 : 13, color: 'var(--muted-fg)', fontFamily: 'var(--font-body)' }}>{label}</span>
+                    <div>
+                      <span style={{ fontSize: small ? 11 : 13, color: 'var(--muted-fg)', fontFamily: 'var(--font-body)' }}>{label}</span>
+                      {subLabel && (
+                        <span style={{ display: 'block', fontSize: 10, color: '#16a34a', fontWeight: 600, marginTop: 1 }}>{subLabel}</span>
+                      )}
+                    </div>
                     <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       {strikeVal && (
                         <span style={{ fontSize: 11, color: 'var(--muted-fg)', textDecoration: 'line-through' }}>{strikeVal}</span>
@@ -868,14 +1173,17 @@ const NewCheckout = () => {
 
                 {/* Total row */}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontFamily: 'var(--font-heading)', fontWeight: 800, fontSize: 15, color: 'var(--foreground)' }}>Total</span>
+                  <div>
+                    <span style={{ fontFamily: 'var(--font-heading)', fontWeight: 800, fontSize: 15, color: 'var(--foreground)' }}>Total</span>
+                    <span style={{ display: 'block', fontSize: 11, color: 'var(--muted-fg)', fontWeight: 500 }}>Inclusive of GST</span>
+                  </div>
                   <span style={{ fontFamily: 'var(--font-heading)', fontWeight: 800, fontSize: 22, color: 'var(--on-primary)', background: 'var(--primary)', padding: '2px 10px', borderRadius: 'var(--radius)' }}>
                     ₹{calc.total.toFixed(2)}
                   </span>
                 </div>
 
                 {/* Savings callout */}
-                {appliedCoupon && (calc.discount > 0 || calc.deliveryDiscount > 0) && (
+                {/* {appliedCoupon && (calc.discount > 0 || calc.deliveryDiscount > 0) && (
                   <div style={{ marginTop: 10, display: 'flex', gap: 8, alignItems: 'center' }}>
                     <span style={{ fontSize: 12, color: 'var(--muted-fg)', textDecoration: 'line-through' }}>₹{calc.totalBeforeDiscount.toFixed(2)}</span>
                     <span style={{
@@ -886,7 +1194,7 @@ const NewCheckout = () => {
                       You save ₹{(calc.totalBeforeDiscount - calc.total).toFixed(2)}
                     </span>
                   </div>
-                )}
+                )} */}
               </Card>
 
               {/* Payment card */}
@@ -906,7 +1214,7 @@ const NewCheckout = () => {
                       <span style={{ fontFamily: 'var(--font-heading)', fontWeight: 700, fontSize: 13, color: 'var(--foreground)' }}>Full Payment</span>
                       <span style={{ fontFamily: 'var(--font-heading)', fontWeight: 800, fontSize: 14, color: 'var(--foreground)' }}>₹{calc.total.toFixed(2)}</span>
                     </div>
-                    <p style={{ margin: '3px 0 0', fontSize: 12, color: 'var(--muted-fg)', fontFamily: 'var(--font-body)' }}>Pay the complete amount now</p>
+                    <p style={{ margin: '3px 0 0', fontSize: 12, color: 'var(--muted-fg)', fontFamily: 'var(--font-body)' }}>Pay the complete amount now • Inclusive of GST</p>
                   </div>
                 </label>
 

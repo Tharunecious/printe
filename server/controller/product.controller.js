@@ -175,9 +175,21 @@ const getProduct = async (req, res) => {
     }
 
     if (filterByType) where.type = filterByType;
-    if (filterByProduct_category) where.category_details = new ObjectId(filterByProduct_category);
-    if (filterByProduct_subcategory) where.sub_category_details = new ObjectId(filterByProduct_subcategory);
-    if (vendor_filter) where.vendor_details = new ObjectId(vendor_filter);
+    if (filterByProduct_category && mongoose.Types.ObjectId.isValid(filterByProduct_category)) {
+      where.category_details = new ObjectId(filterByProduct_category);
+    }
+    if (filterByProduct_subcategory && mongoose.Types.ObjectId.isValid(filterByProduct_subcategory)) {
+      where.sub_category_details = new ObjectId(filterByProduct_subcategory);
+    }
+    if (vendor_filter && mongoose.Types.ObjectId.isValid(vendor_filter)) {
+      where.vendor_details = new ObjectId(vendor_filter);
+    }
+    if (req.query.visibilityFilter !== undefined && req.query.visibilityFilter !== "") {
+      where.is_visible = req.query.visibilityFilter === "true" || req.query.visibilityFilter === true;
+    }
+    if (req.query.is_visible !== undefined && req.query.is_visible !== "") {
+      where.is_visible = req.query.is_visible === "true" || req.query.is_visible === true;
+    }
 
     if (popular) {
       where.label = { $in: ["popular"] };
@@ -210,7 +222,6 @@ const getProduct = async (req, res) => {
       .populate("vendor_details", "vendor_name")
       .populate("category_details", "")
       .populate("sub_category_details", "");
-    console.log(result);
     
     return successResponse(res, PRODUCT_GET_SUCCESS, result);
   } catch (error) {
@@ -233,10 +244,10 @@ const editProduct = async (req, res) => {
       let ids = checkCloneAVailable.map((res) => {
         return res._id;
       });
-      await ProductSchema.updateMany({ _id: ids }, req.body);
+      await ProductSchema.updateMany({ _id: { $in: ids } }, { $set: req.body });
     }
 
-    await ProductSchema.findByIdAndUpdate({ _id: id }, req.body);
+    await ProductSchema.findByIdAndUpdate(id, { $set: req.body }, { new: true });
 
     return successResponse(res, PRODUCT_EDITED_SUCCESS);
   } catch (error) {

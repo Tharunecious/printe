@@ -27,6 +27,11 @@ const cartItemSchema = new Schema(
     final_total_withoutGst: { type: Number, default: 0 },
     cgst:                { type: Schema.Types.Mixed, default: 0 },
     sgst:                { type: Schema.Types.Mixed, default: 0 },
+    customized_name: { type: String, default: "" },
+    customization_name_price: { type: Number, default: 0 },
+    customization_charge: { type: Number, default: 0 },
+    giveaway_coupon: { type: String, default: "" },
+    phone_stand_details: { type: Schema.Types.Mixed, default: null },
   },
   { _id: false }
 );
@@ -37,6 +42,8 @@ const Order = model(
   Schema(
     {
       user_id: { type: Schema.Types.ObjectId, ref: "user" },
+      guest_id: { type: String, default: null },
+      cart_item_ids: { type: [String], default: [] },
 
       cart_items: { type: [cartItemSchema], required: true },
 
@@ -73,6 +80,11 @@ const Order = model(
       // FIX: type is Mixed so Mongoose persists the entire plain object.
       photo_frame_details: { type: Schema.Types.Mixed, default: null },
       // ─────────────────────────────────────────────────────────────────
+      customized_name: { type: String, default: "" },
+      customization_name_price: { type: Number, default: 0 },
+      customization_charge: { type: Number, default: 0 },
+      giveaway_coupon: { type: String, default: "" },
+      phone_stand_details: { type: Schema.Types.Mixed, default: null },
 
       // ─── Photo book fields ───────────────────────────────────────────
       is_photobook:        { type: Boolean, default: false },

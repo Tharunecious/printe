@@ -5,7 +5,8 @@ const { errorResponse, successResponse } = require("../helper/response.helper");
 const { SOMETHING_WENT_WRONG }           = require("../helper/message.helper");
 const CCAvenue                           = require("../utils/ccavenue");
 const { OrderDetailsSchema,
-        ShoppingCardSchema }             = require("./models_import");   // ← ShoppingCardSchema added
+        ShoppingCardSchema,
+        CoupenSchema: Coupon }           = require("./models_import");
 const { findUserIdByEmail }              = require('../utils/Finduserbyemail');
 const mongoose                           = require("mongoose");
 const QRCode                             = require('qrcode');
@@ -48,6 +49,9 @@ const generatePaymentQRCode = async (orderData, encryptedData, accessCode) => {
 };
 
 const getGatewayUrl = () => {
+  if (process.env.CCA_GATEWAY_URL && process.env.CCA_GATEWAY_URL.trim()) {
+    return process.env.CCA_GATEWAY_URL.trim();
+  }
   const isProduction = getEnv('NODE_ENV') === 'production';
   return isProduction
     ? 'https://secure.ccavenue.com/transaction/transaction.do?command=initiateTransaction'
@@ -83,33 +87,44 @@ const validateCCAvenueCredentials = () => {
 //
 // This helper never throws — cart clearing must never block the order response.
 // ─────────────────────────────────────────────────────────────────────────────
-const clearCartAfterOrder = async ({ userId = null, guestId = null, cartItemIds = [] }) => {
+const clearCartAfterOrder = async ({ userId = null, guestId = null, cartItemIds = [], giveawayCoupon = null }) => {
   try {
-    // ── Strategy 1: specific item ids ────────────────────────────────────────
+    const deleteQueries = [];
+
+    // 1. Delete by explicit cart item IDs
     if (Array.isArray(cartItemIds) && cartItemIds.length > 0) {
-      const objectIds = cartItemIds.map(id => new mongoose.Types.ObjectId(id));
-      const res       = await ShoppingCardSchema.deleteMany({ _id: { $in: objectIds } });
-      console.log(`✓ [Cart] Cleared ${res.deletedCount} item(s) by cart item ids`);
-      return;
+      const validObjectIds = cartItemIds
+        .map(id => mongoose.Types.ObjectId.isValid(id) ? new mongoose.Types.ObjectId(id) : null)
+        .filter(Boolean);
+      if (validObjectIds.length > 0) {
+        deleteQueries.push({ _id: { $in: validObjectIds } });
+      }
     }
 
-    // ── Strategy 2: logged-in user ────────────────────────────────────────────
+    // 2. Delete by user_id
     if (userId) {
-      const res = await ShoppingCardSchema.deleteMany({ user_id: userId });
-      console.log(`✓ [Cart] Cleared ${res.deletedCount} item(s) for user_id: ${userId}`);
-      return;
+      const userOid = mongoose.Types.ObjectId.isValid(userId) ? new mongoose.Types.ObjectId(userId) : userId;
+      deleteQueries.push({ user_id: userOid });
+      deleteQueries.push({ user_id: String(userId) });
     }
 
-    // ── Strategy 3: guest ─────────────────────────────────────────────────────
+    // 3. Delete by guestId
     if (guestId) {
-      const res = await ShoppingCardSchema.deleteMany({ guest_id: guestId });
-      console.log(`✓ [Cart] Cleared ${res.deletedCount} item(s) for guest_id: ${guestId}`);
-      return;
+      deleteQueries.push({ guest_id: guestId });
     }
 
-    console.warn('[Cart] clearCartAfterOrder: nothing to clear — no userId, guestId, or cartItemIds supplied');
+    // 4. If giveaway coupon was used, delete any Phone Stand giveaway item
+    if (giveawayCoupon) {
+      deleteQueries.push({ giveaway_coupon: String(giveawayCoupon).trim() });
+      deleteQueries.push({ "phone_stand_details.coupon_code": String(giveawayCoupon).trim() });
+    }
+
+    if (deleteQueries.length > 0) {
+      const res = await ShoppingCardSchema.deleteMany({ $or: deleteQueries });
+      console.log(`✓ [Cart] Cleared ${res.deletedCount} cart item(s) after successful order`);
+    }
   } catch (err) {
-    console.error('[Cart] Failed to clear cart after order (non-fatal):', err.message);
+    console.error('[Cart] Failed to clear cart after order:', err.message);
   }
 };
 
@@ -152,8 +167,8 @@ const createPaymentOrder = async (req, res) => {
     const missingFields  = requiredFields.filter(f => !req.body[f]);
     if (missingFields.length > 0) return errorResponse(res, `Missing: ${missingFields.join(', ')}`);
 
-    const numericAmount = parseFloat(amount);
-    if (isNaN(numericAmount) || numericAmount <= 0) return errorResponse(res, "Invalid amount");
+    let numericAmount = parseFloat(amount);
+    if (isNaN(numericAmount) || numericAmount < 0) return errorResponse(res, "Invalid amount");
 
     // ── CCAvenue credentials ──────────────────────────────────────────────────
     const credentialCheck = validateCCAvenueCredentials();
@@ -193,6 +208,11 @@ const createPaymentOrder = async (req, res) => {
           final_total_withoutGst: parseFloat(item.final_total_withoutGst || 0),
           cgst:                item.cgst || 0,
           sgst:                item.sgst || 0,
+          customized_name:     item.customized_name || item.phone_stand_details?.customized_name || req.body.customized_name || "",
+          customization_name_price: Number(item.customization_name_price) || 0,
+          customization_charge: Number(item.customization_charge) || 0,
+          giveaway_coupon:     item.giveaway_coupon || req.body.giveaway_coupon || "",
+          phone_stand_details: item.phone_stand_details || req.body.phone_stand_details || null,
         }))
       : [];
 
@@ -210,6 +230,81 @@ const createPaymentOrder = async (req, res) => {
       landmark:              delivery_address.landmark || delivery_address.addressLine2 || '',
       address_type:          delivery_address.address_type || 'home',
     };
+
+    // ── Coupon validation and giveaway pricing recalculation ──────────────────
+    const couponCodeToValidate =
+      coupon?.couponCode ||
+      coupon?.code ||
+      req.body?.couponCode ||
+      req.body?.giveaway_coupon ||
+      processedCartItems.find(i => i.giveaway_coupon)?.giveaway_coupon ||
+      processedCartItems.find(i => i.phone_stand_details?.coupon_code)?.phone_stand_details?.coupon_code;
+
+    let isGiveawayOrder = false;
+
+    if (couponCodeToValidate) {
+      const normalizedCode = String(couponCodeToValidate).trim().toUpperCase();
+      const couponDoc = await Coupon.findOne({ code: normalizedCode });
+      if (!couponDoc) {
+        return errorResponse(res, "Invalid coupon code");
+      }
+      if (
+        !couponDoc.isActive ||
+        (couponDoc.usageLimit !== null && couponDoc.usedCount >= couponDoc.usageLimit) ||
+        ((couponDoc.singleUse || couponDoc.usageLimit === 1 || couponDoc.is_giveaway || normalizedCode.startsWith('PHONESTAN')) && couponDoc.usedCount > 0)
+      ) {
+        return errorResponse(res, "This coupon has already been used.");
+      }
+
+      // Check if another order already successfully completed with this coupon (e.g. from another device)
+      if (couponDoc.singleUse || couponDoc.usageLimit === 1 || couponDoc.is_giveaway || normalizedCode.startsWith('PHONESTAN')) {
+        const alreadyUsedOrder = await OrderDetailsSchema.findOne({
+          $or: [
+            { giveaway_coupon: normalizedCode },
+            { "phone_stand_details.coupon_code": normalizedCode },
+            { "cart_items.giveaway_coupon": normalizedCode },
+            { "coupon.code": normalizedCode },
+          ],
+          payment_status: { $in: ["completed", "success"] },
+          order_status: { $nin: ["cancelled", "Aborted"] }
+        });
+
+        if (alreadyUsedOrder) {
+          await Coupon.updateOne(
+            { code: normalizedCode },
+            { $set: { isActive: false, usedCount: Math.max(couponDoc.usedCount, 1) } }
+          );
+          return errorResponse(res, "This coupon has already been used.");
+        }
+      }
+
+      const is100PercentOff = Boolean(
+        couponDoc.is_giveaway ||
+        (couponDoc.discountType === 'percentage' && Number(couponDoc.Customer_discountValue) === 100)
+      );
+
+      if (is100PercentOff) {
+        isGiveawayOrder = true;
+        // Enforce ₹0 for 100% off giveaway product and customization
+        processedCartItems.forEach(i => {
+          if (
+            i.giveaway_coupon ||
+            String(i.product_code).toUpperCase() === 'PS0511' ||
+            String(i.product_name).toLowerCase().includes('phone stand') ||
+            String(i.product_name).toLowerCase().includes('mobile stand') ||
+            couponDoc.is_giveaway
+          ) {
+            i.price = 0;
+            i.mrp_price = 0;
+          }
+        });
+        const deliveryChargeVal = (couponDoc.discountType === 'shipping' || free_delivery) ? 0 : (parseFloat(delivery_charges) || 0);
+        numericAmount = deliveryChargeVal;
+      } else if (couponDoc.discountType === 'shipping' || free_delivery) {
+        // Waive delivery charges for shipping coupon
+        numericAmount = Math.max(0, parseFloat(subtotal || amount) - parseFloat(discount_amount || 0));
+      }
+    }
 
     // ── CCAvenue params ───────────────────────────────────────────────────────
     const ccavenueParams = {
@@ -259,15 +354,21 @@ const createPaymentOrder = async (req, res) => {
       console.error('✗ QR generation failed (non-fatal):', qrError.message);
     }
 
+    const resolvedCartItemIds = Array.isArray(cart_item_ids) && cart_item_ids.length > 0
+      ? cart_item_ids
+      : (Array.isArray(cart_items) ? cart_items.map(i => i._id || i.cart_item_id || i.id).filter(Boolean) : []);
+
     // ── Build order document ──────────────────────────────────────────────────
     const orderData = {
       user_id:               resolvedUserId,
+      guest_id:              guestId || null,
+      cart_item_ids:         resolvedCartItemIds,
       cart_items:            processedCartItems,
       delivery_address:      processedDeliveryAddress,
       order_status:          "pending payment",
       total_price:           numericAmount,
       DeliveryCharges:       parseFloat(delivery_charges) || 0,
-      BrandingCharges:       parseFloat(branding_charges) || 0,
+      BrandingCharges:       isGiveawayOrder ? 0 : (parseFloat(branding_charges) || 0),
       FreeDelivery:          !!free_delivery,
       payment_type:          payment_type || "Online Payment",
       invoice_no:            finalOrderId,
@@ -275,14 +376,22 @@ const createPaymentOrder = async (req, res) => {
       gst_no:                gst_no || "",
       transaction_id:        "",
       payment_id:            "",
-      subtotal:              parseFloat(subtotal            || numericAmount),
-      tax_amount:            parseFloat(tax_amount          || 0),
-      discount_amount:       parseFloat(discount_amount     || 0),
-      total_amount:          parseFloat(total_amount        || numericAmount),
+      subtotal:              isGiveawayOrder ? 0 : parseFloat(subtotal || numericAmount),
+      tax_amount:            isGiveawayOrder ? 0 : parseFloat(tax_amount || 0),
+      discount_amount:       parseFloat(discount_amount || 0),
+      total_amount:          numericAmount,
       total_before_discount: parseFloat(total_before_discount || numericAmount),
       payment_option:        payment_type || "full",
       created_by,
       photo_frame_details:   photo_frame_details || null,
+      customized_name:       req.body.customized_name || processedCartItems.find(i => i.customized_name)?.customized_name || processedCartItems.find(i => i.phone_stand_details?.customized_name)?.phone_stand_details?.customized_name || "",
+      customization_name_price: Number(req.body.customization_name_price) || processedCartItems.find(i => i.customization_name_price)?.customization_name_price || 0,
+      customization_charge:   Number(req.body.customization_charge) || processedCartItems.find(i => i.customization_charge)?.customization_charge || 0,
+      giveaway_coupon:       couponCodeToValidate || req.body.giveaway_coupon || "",
+      phone_stand_details:   req.body.phone_stand_details || processedCartItems.find(i => i.phone_stand_details)?.phone_stand_details || (couponCodeToValidate ? {
+        coupon_code: couponCodeToValidate,
+        customized_name: req.body.customized_name || processedCartItems.find(i => i.customized_name)?.customized_name || processedCartItems.find(i => i.phone_stand_details?.customized_name)?.phone_stand_details?.customized_name || "",
+      } : null),
     };
 
     if (qrCodeData) {
@@ -294,13 +403,13 @@ const createPaymentOrder = async (req, res) => {
       orderData.payment_gateway_url    = gatewayUrl;
     }
 
-    if (coupon?.couponCode) {
+    if (couponCodeToValidate) {
       orderData.coupon = {
-        code:            coupon.couponCode,
-        discount_type:   coupon.discountType,
-        discount_value:  coupon.discountValue,
-        discount_amount: coupon.discountAmount,
-        final_amount:    coupon.finalAmount,
+        code:            couponCodeToValidate,
+        discount_type:   coupon?.discountType || 'percentage',
+        discount_value:  coupon?.discountValue || 100,
+        discount_amount: coupon?.discountAmount || parseFloat(discount_amount || 0),
+        final_amount:    0,
         applied_at:      new Date(),
       };
     }
@@ -323,15 +432,6 @@ const createPaymentOrder = async (req, res) => {
       console.error('✗ DB save error:', dbError);
       return errorResponse(res, "Failed to create order");
     }
-
-    // ── ✅ Clear the shopping cart now that the order is confirmed in DB ───────
-    // Works for both logged-in users and guests.
-    // Precedence: explicit cart_item_ids → user_id → guestId
-    await clearCartAfterOrder({
-      userId:      resolvedUserId,
-      guestId:     guestId || null,
-      cartItemIds: Array.isArray(cart_item_ids) ? cart_item_ids : [],
-    });
 
     console.log('✓ Payment order flow complete');
     console.log('='.repeat(60));
@@ -714,110 +814,455 @@ const qrRedirectToGateway = async (req, res) => {
 
 // ==================== CALLBACK HANDLER ====================
 
+
 const handleCCAvenueCallback = async (req, res) => {
+  const FRONTEND_BASE_URL = getEnv(
+    'FRONTEND_BASE_URL',
+    'http://localhost:5173'
+  ).replace(/\/+$/, '');
+
   try {
     console.log('='.repeat(60));
-    console.log('CCAvenue callback:', { method: req.method, timestamp: new Date().toISOString() });
+    console.log('[CCAvenue] Callback received:', {
+      method: req.method,
+      timestamp: new Date().toISOString(),
+    });
 
-    const encResp           = req.body.encResp || req.query.encResp;
-    const FRONTEND_BASE_URL = getEnv('FRONTEND_BASE_URL', 'http://localhost:5173');
+    // --------------------------------------------------
+    // 1. Get encrypted response
+    // --------------------------------------------------
+
+    const encResp = req.body?.encResp || req.query?.encResp;
 
     if (!encResp) {
-      return res.redirect(`${FRONTEND_BASE_URL}/payment/error?message=${encodeURIComponent('No response from payment gateway')}`);
+      console.error('[CCAvenue] Missing encrypted response');
+
+      return res.redirect(
+        `${FRONTEND_BASE_URL}/payment/error?message=${encodeURIComponent(
+          'No response from payment gateway'
+        )}`
+      );
     }
+
+    // --------------------------------------------------
+    // 2. Validate CCAvenue credentials
+    // --------------------------------------------------
 
     const credentialCheck = validateCCAvenueCredentials();
+
     if (!credentialCheck.valid) {
-      return res.redirect(`${FRONTEND_BASE_URL}/payment/error?message=${encodeURIComponent('Gateway configuration error')}`);
+      console.error('[CCAvenue] Invalid gateway credentials');
+
+      return res.redirect(
+        `${FRONTEND_BASE_URL}/payment/error?message=${encodeURIComponent(
+          'Gateway configuration error'
+        )}`
+      );
     }
+
+    // --------------------------------------------------
+    // 3. Decrypt CCAvenue response
+    // --------------------------------------------------
 
     let decryptedData;
+
     try {
-      decryptedData = new CCAvenue(credentialCheck.credentials.workingKey).decryptData(encResp);
-      console.log('✓ Response decrypted');
+      decryptedData = new CCAvenue(
+        credentialCheck.credentials.workingKey
+      ).decryptData(encResp);
+
+      console.log('[CCAvenue] Response decrypted successfully');
+
     } catch (err) {
-      console.error('✗ Decryption error:', err);
-      return res.redirect(`${FRONTEND_BASE_URL}/payment/error?message=${encodeURIComponent('Invalid response from payment gateway')}`);
+      console.error('[CCAvenue] Decryption error:', err);
+
+      return res.redirect(
+        `${FRONTEND_BASE_URL}/payment/error?message=${encodeURIComponent(
+          'Invalid response from payment gateway'
+        )}`
+      );
     }
+
+    // --------------------------------------------------
+    // 4. Extract payment details
+    // --------------------------------------------------
 
     const {
-      order_id, tracking_id, bank_ref_no, order_status,
-      failure_message, status_message, amount, payment_mode, card_name,
+      order_id,
+      tracking_id,
+      bank_ref_no,
+      order_status,
+      failure_message,
+      status_message,
+      amount,
+      payment_mode,
+      card_name,
     } = decryptedData;
 
-    console.log('Payment details:', { order_id, tracking_id, order_status, amount });
+    const invoiceNumber = String(order_id || '').trim();
+    const paymentStatus = String(order_status || '')
+      .trim()
+      .toLowerCase();
 
-    if (!order_id) {
-      return res.redirect(`${FRONTEND_BASE_URL}/payment/error?message=${encodeURIComponent('Invalid payment response')}`);
+    console.log('[CCAvenue] Payment details:', {
+      order_id: invoiceNumber,
+      tracking_id,
+      order_status,
+      amount,
+      merchant_param2: decryptedData.merchant_param2,
+    });
+
+    if (!invoiceNumber) {
+      console.error('[CCAvenue] Missing order_id');
+
+      return res.redirect(
+        `${FRONTEND_BASE_URL}/payment/error?message=${encodeURIComponent(
+          'Invalid payment response'
+        )}`
+      );
     }
 
-    let order = await OrderDetailsSchema.findOne({ invoice_no: order_id });
+    // --------------------------------------------------
+    // 5. Find the corresponding MongoDB order
+    // --------------------------------------------------
+
+    let order = await OrderDetailsSchema.findOne({
+      invoice_no: invoiceNumber,
+    });
+
+    // Fallback 1: Case-insensitive invoice number lookup
+    if (!order) {
+      const escapedInvoice = invoiceNumber.replace(
+        /[.*+?^${}()|[\]\\]/g,
+        '\\$&'
+      );
+
+      order = await OrderDetailsSchema.findOne({
+        invoice_no: {
+          $regex: `^${escapedInvoice}$`,
+          $options: 'i',
+        },
+      });
+
+      if (order) {
+        console.log('[CCAvenue] Order found using case-insensitive lookup');
+      }
+    }
+
+    // Fallback 2: MongoDB order ID from merchant_param2
     if (!order && decryptedData.merchant_param2) {
-      order = await OrderDetailsSchema.findById(decryptedData.merchant_param2);
+      try {
+        const mongoOrderId = String(
+          decryptedData.merchant_param2
+        ).trim();
+
+        order = await OrderDetailsSchema.findById(mongoOrderId);
+
+        if (order) {
+          console.log('[CCAvenue] Order found using merchant_param2');
+        }
+
+      } catch (err) {
+        console.error(
+          '[CCAvenue] Invalid merchant_param2:',
+          err.message
+        );
+      }
     }
+
+    // Stop processing if order is not found
+    if (!order) {
+      console.error('[CCAvenue] ORDER NOT FOUND:', {
+        invoice_no: invoiceNumber,
+        merchant_param2: decryptedData.merchant_param2,
+        order_status,
+      });
+
+      return res.redirect(
+        `${FRONTEND_BASE_URL}/payment/error?message=${encodeURIComponent(
+          'Unable to locate your order. Please contact support.'
+        )}`
+      );
+    }
+
+    console.log('[CCAvenue] Order found:', {
+      mongoId: order._id,
+      invoice_no: order.invoice_no,
+      previous_payment_status: order.payment_status,
+    });
+
+    // --------------------------------------------------
+    // 6. Prepare payment update
+    // --------------------------------------------------
 
     const updateData = {
       payment_date: new Date(),
       payment_mode: payment_mode || 'Online',
-      card_name:    card_name    || '',
+      card_name: card_name || '',
     };
 
     let frontendUrl;
     const params = new URLSearchParams();
 
-    if (order_status === 'Success') {
+    params.append('order_id', invoiceNumber);
+
+    if (tracking_id) {
+      params.append('tracking_id', tracking_id);
+    }
+
+    if (amount !== undefined && amount !== null) {
+      params.append('amount', String(amount));
+    }
+
+    // --------------------------------------------------
+    // 7. Handle successful payment
+    // --------------------------------------------------
+
+    if (paymentStatus === 'success') {
+
+      // Do not downgrade an already completed order
+      const alreadyCompleted =
+        String(order.payment_status || '').toLowerCase() === 'completed';
+
       updateData.payment_status = 'completed';
-      updateData.order_status   = 'accounting team';
-      if (tracking_id) updateData.transaction_id = tracking_id;
-      if (bank_ref_no) updateData.payment_id     = bank_ref_no;
+
+      updateData.order_status =
+        alreadyCompleted
+          ? order.order_status
+          : 'accounting team';
+
+      if (tracking_id) {
+        updateData.transaction_id = tracking_id;
+      }
+
+      if (bank_ref_no) {
+        updateData.payment_id = bank_ref_no;
+      }
+
       frontendUrl = `${FRONTEND_BASE_URL}/payment/success`;
-      params.append('order_id', order_id);
-      if (tracking_id) params.append('tracking_id', tracking_id);
-      params.append('amount', amount);
-      console.log('✓ Payment successful');
 
-    } else if (order_status === 'Aborted') {
-      updateData.payment_status         = 'cancelled';
-      updateData.order_status           = 'cancelled';
+      console.log('[CCAvenue] Payment successful');
+
+      // --------------------------------------------------
+      // 8. Update MongoDB order
+      // --------------------------------------------------
+
+      const updatedOrder = await OrderDetailsSchema.findByIdAndUpdate(
+        order._id,
+        { $set: updateData },
+        { new: true, runValidators: true }
+      );
+
+      if (!updatedOrder) {
+        throw new Error(
+          `Failed to update order: ${invoiceNumber}`
+        );
+      }
+
+      console.log('[CCAvenue] Order updated successfully:', {
+        invoice_no: updatedOrder.invoice_no,
+        payment_status: updatedOrder.payment_status,
+        order_status: updatedOrder.order_status,
+      });
+
+      // --------------------------------------------------
+      // 9. Coupon and cart processing
+      // --------------------------------------------------
+
+      // Execute these only on the first successful callback
+      if (!alreadyCompleted) {
+
+        const couponCodeToMark =
+          order?.coupon?.code ||
+          order?.phone_stand_details?.coupon_code ||
+          order?.giveaway_coupon ||
+          (order?.cart_items || []).find(
+            i => i.giveaway_coupon
+          )?.giveaway_coupon ||
+          (order?.cart_items || []).find(
+            i => i.phone_stand_details?.coupon_code
+          )?.phone_stand_details?.coupon_code;
+
+        // Mark coupon as used
+        if (couponCodeToMark) {
+          try {
+            const {
+              markCouponAsUsedAtomic,
+            } = require('./coupen.controller');
+
+            await markCouponAsUsedAtomic(
+              couponCodeToMark,
+              order.user_id
+            );
+
+            console.log(
+              `[CCAvenue] Coupon marked as used: ${couponCodeToMark}`
+            );
+
+          } catch (cErr) {
+            console.error(
+              '[CCAvenue] Coupon update error:',
+              cErr.message
+            );
+          }
+        }
+
+        // Clear cart after successful payment
+        try {
+          await clearCartAfterOrder({
+            userId: order.user_id,
+            guestId: order.guest_id,
+            cartItemIds: order.cart_item_ids || [],
+            giveawayCoupon: couponCodeToMark,
+          });
+
+          console.log('[CCAvenue] Cart cleared successfully');
+
+        } catch (cartErr) {
+          console.error(
+            '[CCAvenue] Cart clearing error:',
+            cartErr.message
+          );
+        }
+
+      } else {
+        console.log(
+          '[CCAvenue] Duplicate successful callback. Skipping coupon and cart processing.'
+        );
+      }
+
+    }
+
+    // --------------------------------------------------
+    // 10. Handle cancelled payment
+    // --------------------------------------------------
+
+    else if (paymentStatus === 'aborted') {
+
+      updateData.payment_status = 'cancelled';
+      updateData.order_status = 'cancelled';
       updateData.payment_failure_reason = 'User cancelled';
+
       frontendUrl = `${FRONTEND_BASE_URL}/payment/cancelled`;
-      params.append('order_id', order_id);
-      console.log('⚠ Payment cancelled');
 
-    } else if (order_status === 'Failure') {
-      updateData.payment_status         = 'failed';
-      updateData.order_status           = 'payment failed';
-      updateData.payment_failure_reason = failure_message || status_message || 'Payment failed';
+      console.log('[CCAvenue] Payment cancelled');
+
+    }
+
+    // --------------------------------------------------
+    // 11. Handle failed payment
+    // --------------------------------------------------
+
+    else if (paymentStatus === 'failure') {
+
+      updateData.payment_status = 'failed';
+      updateData.order_status = 'payment failed';
+
+      updateData.payment_failure_reason =
+        failure_message ||
+        status_message ||
+        'Payment failed';
+
       frontendUrl = `${FRONTEND_BASE_URL}/payment/failed`;
-      params.append('order_id', order_id);
-      if (failure_message) params.append('message', encodeURIComponent(failure_message));
-      console.log('✗ Payment failed');
 
-    } else {
-      updateData.payment_status         = 'failed';
-      updateData.order_status           = 'payment failed';
-      updateData.payment_failure_reason = status_message || 'Unknown status';
+      if (failure_message) {
+        params.append('message', failure_message);
+      }
+
+      console.log('[CCAvenue] Payment failed:', {
+        failure_message,
+        status_message,
+      });
+
+    }
+
+    // --------------------------------------------------
+    // 12. Handle unknown payment status
+    // --------------------------------------------------
+
+    else {
+
+      updateData.payment_status = 'failed';
+      updateData.order_status = 'payment failed';
+
+      updateData.payment_failure_reason =
+        status_message || 'Unknown payment status';
+
       frontendUrl = `${FRONTEND_BASE_URL}/payment/error`;
-      params.append('order_id', order_id);
-      console.log('✗ Unknown status:', order_status);
+
+      console.error(
+        '[CCAvenue] Unknown payment status:',
+        order_status
+      );
+
     }
 
-    if (order) {
-      await OrderDetailsSchema.findByIdAndUpdate(order._id, updateData, { new: true });
-      console.log('✓ Order updated:', order_id);
+    // --------------------------------------------------
+    // 13. Update cancelled / failed / unknown orders
+    // --------------------------------------------------
+
+    if (paymentStatus !== 'success') {
+
+      // Never downgrade an already completed payment
+      if (
+        String(order.payment_status || '').toLowerCase() === 'completed'
+      ) {
+        console.warn(
+          '[CCAvenue] Ignoring non-success callback for an already completed order:',
+          invoiceNumber
+        );
+
+        frontendUrl = `${FRONTEND_BASE_URL}/payment/success`;
+
+        params.delete('message');
+
+      } else {
+
+        const updatedOrder = await OrderDetailsSchema.findByIdAndUpdate(
+          order._id,
+          { $set: updateData },
+          { new: true, runValidators: true }
+        );
+
+        if (!updatedOrder) {
+          throw new Error(
+            `Failed to update payment status for order: ${invoiceNumber}`
+          );
+        }
+
+        console.log('[CCAvenue] Order payment status updated:', {
+          invoice_no: updatedOrder.invoice_no,
+          payment_status: updatedOrder.payment_status,
+        });
+      }
     }
 
-    const redirect = `${frontendUrl}?${params.toString()}`;
-    console.log('↪ Redirecting to:', redirect);
+    // --------------------------------------------------
+    // 14. Redirect customer
+    // --------------------------------------------------
+
+    const redirectUrl = `${frontendUrl}?${params.toString()}`;
+
+    console.log('[CCAvenue] Redirecting customer:', redirectUrl);
     console.log('='.repeat(60));
-    return res.redirect(redirect);
+
+    return res.redirect(redirectUrl);
 
   } catch (err) {
-    console.error('✗ Callback error:', err);
-    const FRONTEND_BASE_URL = getEnv('FRONTEND_BASE_URL', 'http://localhost:5173');
-    return res.redirect(`${FRONTEND_BASE_URL}/payment/error?message=${encodeURIComponent('Payment processing error')}`);
+
+    console.error('[CCAvenue] CALLBACK PROCESSING ERROR:', {
+      message: err.message,
+      stack: err.stack,
+    });
+
+    return res.redirect(
+      `${FRONTEND_BASE_URL}/payment/error?message=${encodeURIComponent(
+        'Payment processing error. Please contact support.'
+      )}`
+    );
   }
 };
+
 
 // ==================== OTHER ENDPOINTS ====================
 
@@ -1027,4 +1472,5 @@ module.exports = {
   getOrderByInvoice,
   regenerateQRCode,
   getQRCode,
+  clearCartAfterOrder,
 };

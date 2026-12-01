@@ -9,6 +9,10 @@ module.exports = new model(
         required: true,
         type: String,
       },
+      slug: {
+        type: String,
+        required: false,
+      },
       subCategory: [
         {
           type: Schema.Types.ObjectId,

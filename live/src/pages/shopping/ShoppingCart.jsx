@@ -83,6 +83,10 @@ const ShoppingCart = () => {
     return _.sum(cardData.map((res) => Number(res.final_total)));
   };
 
+  const GET_COUPON_SAVINGS = () => {
+    return _.sum(cardData.map((res) => Number(res.coupon_discount || 0)));
+  };
+
   return (
     <>
       <style>{`
@@ -366,26 +370,59 @@ const ShoppingCart = () => {
 
                     <div className="cart-item-meta">
                       Qty: <strong>{item.product_quantity}</strong>
+                      {(item.coupon_code || item.giveaway_coupon) && (
+                        <span style={{
+                          marginLeft: 8,
+                          fontSize: '11px',
+                          color: '#d97706',
+                          backgroundColor: '#fef3c7',
+                          padding: '2px 6px',
+                          borderRadius: '4px',
+                          fontWeight: 500
+                        }}>
+                          Fixed to 1 (Coupon Active)
+                        </span>
+                      )}
                     </div>
 
-                    {item.is_photobook && item.photobook_details && (
-                      <div className="cart-item-meta !text-xs !text-gray-600 mt-1 space-y-0.5">
-                        {item.photobook_details.template_name && (
-                          <div>Template: <strong>{item.photobook_details.template_name}</strong></div>
-                        )}
-                        {item.photobook_details.variant && (
-                          <div>Edition: <strong>{item.photobook_details.variant}</strong></div>
-                        )}
-                        {item.photobook_details.size && (
-                          <div>Size: <strong>{formatBookSizeInches(item.photobook_details.size_name || item.photobook_details.size, item.photobook_config?.sizes)}</strong></div>
-                        )}
-                        {item.photobook_details.page_count && (
-                          <div>Pages: <strong>{item.photobook_details.page_count}</strong></div>
+                    {item.customized_name && (
+                      <div className="cart-item-meta" style={{ marginTop: 4 }}>
+                        Customized Name: <strong style={{ color: '#1890ff' }}>{item.customized_name}</strong>
+                        {Number(item.customization_charge) > 0 && (
+                          <span style={{ marginLeft: 8, color: '#d97706', fontSize: '12px' }}>
+                            (Customization: ₹{Number(item.customization_charge).toFixed(2)})
+                          </span>
                         )}
                       </div>
                     )}
 
-                    {(item.product_design_file || item.is_photobook || item.photobook_design_id) && (
+                    {(item.coupon_code || item.giveaway_coupon) && (
+                      <div style={{ marginTop: 6 }}>
+                        <span style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '3px 10px',
+                          borderRadius: '6px',
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          backgroundColor: '#f6ffed',
+                          color: '#237804',
+                          border: '1px solid #b7eb8f'
+                        }}>
+                          <span>🏷️ Coupon: <strong className="uppercase font-mono">{item.coupon_code || item.giveaway_coupon}</strong></span>
+                          <span>
+                            {item.FreeDelivery || item.coupon_details?.discountType === 'shipping'
+                              ? '(Free Delivery)'
+                              : (Number(item.coupon_discount) > 0
+                                  ? `(-₹${Number(item.coupon_discount).toFixed(2)})`
+                                  : (Number(item.final_total) === 0 ? '(100% OFF)' : ''))}
+                          </span>
+                        </span>
+                      </div>
+                    )}
+
+                    {item.product_design_file && (
                       <Button
                         type="link"
                         size="small"
@@ -399,9 +436,16 @@ const ShoppingCart = () => {
                     {/* Price + actions */}
                     <div className="cart-item-price-row">
                       <div className="flex flex-col">
-                        <span className="cart-item-price">
-                          ₹{Number(item.final_total).toFixed(2)}
-                        </span>
+                        <div className="flex items-baseline gap-2">
+                          <span className="cart-item-price">
+                            ₹{Number(item.final_total).toFixed(2)}
+                          </span>
+                          {Number(item.coupon_discount) > 0 && (
+                            <span className="text-xs text-gray-400 line-through">
+                              ₹{(Number(item.final_total) + Number(item.coupon_discount)).toFixed(2)}
+                            </span>
+                          )}
+                        </div>
                         <span className="text-[11px] text-emerald-600 font-medium">
                           (Incl. GST)
                         </span>
@@ -442,6 +486,11 @@ const ShoppingCart = () => {
                   <span className="text-[11px] text-emerald-600 font-normal ml-1.5">
                     (Incl. GST)
                   </span>
+                  {GET_COUPON_SAVINGS() > 0 && (
+                    <div style={{ fontSize: '12px', color: '#16a34a', fontWeight: 600, marginTop: 3 }}>
+                      🎉 You saved ₹{GET_COUPON_SAVINGS().toFixed(2)} with coupon discount!
+                    </div>
+                  )}
                 </div>
                 <Button
                   size="large"

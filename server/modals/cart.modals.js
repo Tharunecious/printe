@@ -63,6 +63,15 @@ const ShoppingCardSchemaDefinition = new mongoose.Schema(
     size: { type: String, default: null },
     color: { type: String, default: null },
     instructions: { type: String, default: null },
+    // ── Giveaway / Coupon / Customization ──────────────────────────────
+    customized_name: { type: String, default: "" },
+    customization_name_price: { type: Number, default: 0 },
+    customization_charge: { type: Number, default: 0 },
+    giveaway_coupon: { type: String, default: "" },
+    phone_stand_details: { type: mongoose.Schema.Types.Mixed, default: null },
+    coupon_code: { type: String, default: "" },
+    coupon_discount: { type: Number, default: 0 },
+    coupon_details: { type: mongoose.Schema.Types.Mixed, default: null },
 
     // ── Photo Book fields ──────────────────────────────────────────────────
     is_photobook: { type: Boolean, default: false },

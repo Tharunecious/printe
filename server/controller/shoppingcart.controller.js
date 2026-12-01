@@ -270,7 +270,31 @@ const addToShoppingCart = async (req, res) => {
     // tier (frontend always sends this, same as delivery charges).
     const incomingBrandingCharges      = Number(req.body.BrandingCharges   || 0);
 
-    // ── Check for existing item (same product + variant/design) ──────────────
+    // ── Single add-to-cart restriction for giveaway items ────────────
+    const isGiveaway = Boolean(
+      req.body.giveaway_coupon ||
+      req.body.phone_stand_details?.coupon_code ||
+      req.body.is_giveaway
+    );
+
+    if (isGiveaway) {
+      const existingGiveaway = await ShoppingCardSchema.findOne({
+        [identifierField]: userIdentifier,
+        $or: [
+          { giveaway_coupon: { $exists: true, $ne: "" } },
+          { "phone_stand_details.coupon_code": { $exists: true, $ne: "" } }
+        ]
+      });
+
+      if (existingGiveaway) {
+        return errorResponse(
+          res,
+          "This giveaway item can only be added to cart once. It is already in your cart."
+        );
+      }
+    }
+
+    // ── Check for existing item (same product + variant) ─────────────────────
     const existingItemQuery = {
       [identifierField]: userIdentifier,
       product_id: new mongoose.Types.ObjectId(req.body.product_id),
@@ -281,6 +305,7 @@ const addToShoppingCart = async (req, res) => {
     } else {
       if (req.body.size)  existingItemQuery.size  = req.body.size;
       if (req.body.color) existingItemQuery.color = req.body.color;
+    if (req.body.customized_name) existingItemQuery.customized_name = req.body.customized_name;
     }
 
     const existingItem = await ShoppingCardSchema.findOne(existingItemQuery);
@@ -338,6 +363,17 @@ const addToShoppingCart = async (req, res) => {
       if (req.body.platform_links)     existingItem.platform_links     = req.body.platform_links;
       if (req.body.is_photo_frame !== undefined) existingItem.is_photo_frame     = req.body.is_photo_frame;
       if (req.body.photo_frame_details)          existingItem.photo_frame_details = req.body.photo_frame_details;
+      if (req.body.customized_name !== undefined)    existingItem.customized_name    = req.body.customized_name;
+      if (req.body.customization_name_price !== undefined) existingItem.customization_name_price = req.body.customization_name_price;
+      if (req.body.customization_charge !== undefined) existingItem.customization_charge = req.body.customization_charge;
+      if (req.body.giveaway_coupon)              existingItem.giveaway_coupon    = req.body.giveaway_coupon;
+      if (req.body.phone_stand_details)          existingItem.phone_stand_details = req.body.phone_stand_details;
+      if (req.body.coupon_code !== undefined)    existingItem.coupon_code        = req.body.coupon_code;
+      if (req.body.coupon_discount !== undefined) existingItem.coupon_discount   = Number(req.body.coupon_discount) || 0;
+      if (req.body.coupon_details !== undefined) existingItem.coupon_details     = req.body.coupon_details;
+      if (req.body.FreeDelivery !== undefined)   existingItem.FreeDelivery       = req.body.FreeDelivery;
+      if (req.body.final_total !== undefined)    existingItem.final_total        = req.body.final_total;
+      if (req.body.final_total_withoutGst !== undefined) existingItem.final_total_withoutGst = req.body.final_total_withoutGst;
       if (isPhotoBook && validatedDesign) {
         existingItem.is_photobook = true;
         existingItem.photobook_design_id = validatedDesign._id;
@@ -413,6 +449,14 @@ const addToShoppingCart = async (req, res) => {
         platform_links:           req.body.platform_links         || {},
         is_photo_frame:           req.body.is_photo_frame         || false,
         photo_frame_details:      req.body.photo_frame_details    || {},
+        customized_name:          req.body.customized_name        || "",
+        customization_name_price: Number(req.body.customization_name_price) || 0,
+        customization_charge:     Number(req.body.customization_charge)     || 0,
+        giveaway_coupon:          req.body.giveaway_coupon        || "",
+        phone_stand_details:      req.body.phone_stand_details    || null,
+        coupon_code:              req.body.coupon_code            || "",
+        coupon_discount:          Number(req.body.coupon_discount) || 0,
+        coupon_details:           req.body.coupon_details         || null,
         ...(req.body.size             && { size:             req.body.size }),
         ...(req.body.color            && { color:            req.body.color }),
         ...(req.body.instructions     && { instructions:     req.body.instructions }),
@@ -468,7 +512,7 @@ const getMyShoppingCart = async (req, res) => {
       { $match: { [identifierField]: userIdentifier } },
       {
         $lookup: {
-          from:         "products",
+          from:         "product",
           localField:   "product_id",
           foreignField: "_id",
           as:           "product_details",
@@ -489,6 +533,7 @@ const getMyShoppingCart = async (req, res) => {
           noCustomtation:         1,
           DeliveryCharges:        1,   // inside TN
           out_of_tn_charge:       1,   // outside TN
+          quantity_discount_splitup: "$product_details.quantity_discount_splitup",
           BrandingCharges:        1,   // flat, one-time per order
           product_image:          1,
           product_name:           1,
@@ -513,6 +558,14 @@ const getMyShoppingCart = async (req, res) => {
           platform_links:         1,
           is_photo_frame:         1,
           photo_frame_details:    1,
+          customized_name:        1,
+          customization_name_price: 1,
+          customization_charge:   1,
+          giveaway_coupon:        1,
+          phone_stand_details:    1,
+          coupon_code:            1,
+          coupon_discount:        1,
+          coupon_details:         1,
           is_photobook:           1,
           photobook_design_id:    1,
           photobook_details:      1,
@@ -578,6 +631,7 @@ const getMyShoppingCart = async (req, res) => {
         product_id:             item.product_id,
         product_design_file:    item.product_design_file    || "",
         FreeDelivery:           item.FreeDelivery            || false,
+        quantity_discount_splitup: item.quantity_discount_splitup || [],
         noCustomtation:         item.noCustomtation          || false,
         DeliveryCharges:        item.DeliveryCharges         || 0,    // inside TN
         out_of_tn_charge:       item.out_of_tn_charge        || 0,    // outside TN
@@ -605,6 +659,14 @@ const getMyShoppingCart = async (req, res) => {
         platform_links:         item.platform_links          || {},
         is_photo_frame:         item.is_photo_frame          || false,
         photo_frame_details:    item.photo_frame_details     || {},
+      customized_name:        item.customized_name         || "",
+      customization_name_price: item.customization_name_price || 0,
+      customization_charge:   item.customization_charge    || 0,
+      giveaway_coupon:        item.giveaway_coupon         || "",
+      phone_stand_details:    item.phone_stand_details     || null,
+      coupon_code:            item.coupon_code             || "",
+      coupon_discount:        item.coupon_discount         || 0,
+      coupon_details:         item.coupon_details          || null,
         is_photobook:           item.is_photobook           || false,
         photobook_design_id:    item.photobook_design_id    || null,
         photobook_details:      photobookDetails,
@@ -631,11 +693,7 @@ const getMyShoppingCart = async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 const removeMyShoppingCart = async (req, res) => {
   try {
-    const { ids, guestId } = req.body;
-
-    if (!ids || !Array.isArray(ids) || ids.length === 0) {
-      return errorResponse(res, "No cart items provided for removal");
-    }
+    const { ids, guestId, clearAll, userId, orderId } = req.body;
 
     let userIdentifier;
     let identifierField;
@@ -643,15 +701,70 @@ const removeMyShoppingCart = async (req, res) => {
     if (req.userData && req.userData.id) {
       userIdentifier  = req.userData.id;
       identifierField = "user_id";
+    } else if (userId) {
+      userIdentifier  = userId;
+      identifierField = "user_id";
     } else {
       userIdentifier  = guestId;
       identifierField = "guest_id";
-      if (!userIdentifier) return errorResponse(res, "Guest ID is required for guest users");
     }
 
+    // If orderId provided, also ensure coupon on order is marked used
+    if (orderId) {
+      try {
+        const { Order } = require("../modals/orderdetails.modals");
+        const { markCouponAsUsedAtomic } = require("./coupen.controller");
+        const orderDoc = await Order.findOne({ invoice_no: orderId });
+        if (orderDoc) {
+          const couponToMark =
+            orderDoc?.coupon?.code ||
+            orderDoc?.phone_stand_details?.coupon_code ||
+            orderDoc?.giveaway_coupon ||
+            (orderDoc?.cart_items || []).find(i => i.giveaway_coupon)?.giveaway_coupon;
+          if (couponToMark) {
+            await markCouponAsUsedAtomic(couponToMark, orderDoc.user_id);
+          }
+        }
+      } catch (oErr) {
+        console.error("Error finalizing order coupon in removeMyShoppingCart:", oErr.message);
+      }
+    }
+
+    // ── Handle Clear All (after checkout / payment success) ─────────────────
+    if (clearAll) {
+      const deleteOrs = [];
+      if (userIdentifier && identifierField) {
+        const uidVal = mongoose.Types.ObjectId.isValid(userIdentifier)
+          ? new mongoose.Types.ObjectId(userIdentifier)
+          : userIdentifier;
+        deleteOrs.push({ [identifierField]: uidVal });
+        deleteOrs.push({ [identifierField]: String(userIdentifier) });
+      }
+      if (guestId) {
+        deleteOrs.push({ guest_id: guestId });
+      }
+      if (req.userData?.id) {
+        deleteOrs.push({ user_id: new mongoose.Types.ObjectId(req.userData.id) });
+      }
+      // Also delete any giveaway phone stand items
+      deleteOrs.push({ giveaway_coupon: { $exists: true, $ne: "" } });
+      deleteOrs.push({ "phone_stand_details.coupon_code": { $exists: true, $ne: "" } });
+
+      const delRes = await ShoppingCardSchema.deleteMany({ $or: deleteOrs });
+      console.log(`✓ [RemoveCart] clearAll cleared ${delRes.deletedCount} items`);
+      return res.status(200).json({ message: "Shopping cart cleared successfully", data: [] });
+    }
+
+    if (!ids || !Array.isArray(ids) || ids.length === 0) {
+      return errorResponse(res, "No cart items provided for removal");
+    }
+
+    const objectIds = ids
+      .map((id) => mongoose.Types.ObjectId.isValid(id) ? new mongoose.Types.ObjectId(id) : null)
+      .filter(Boolean);
+
     await ShoppingCardSchema.deleteMany({
-      _id:               { $in: ids.map((id) => new mongoose.Types.ObjectId(id)) },
-      [identifierField]: userIdentifier,
+      _id: { $in: objectIds },
     });
 
     return res.status(200).json({ message: "Products removed from shopping cart", data: [] });
@@ -702,6 +815,16 @@ const updateCartItemQuantity = async (req, res) => {
 
     if (!cartItem) {
       return res.status(404).json({ message: "Cart item not found", data: [] });
+    }
+
+    if (
+      (cartItem.giveaway_coupon || cartItem.phone_stand_details?.coupon_code || cartItem.coupon_code) &&
+      quantity > 1
+    ) {
+      return res.status(400).json({
+        message: "Coupon items cannot have a quantity greater than 1",
+        data: []
+      });
     }
 
     const safeQty      = Math.max(1, quantity);

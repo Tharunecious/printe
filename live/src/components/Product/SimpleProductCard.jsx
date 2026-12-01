@@ -145,31 +145,44 @@ const SimpleProductCard = ({ data }) => {
   };
 
   const getMrpPrice = () => {
-    // Check variants_price array first
+    let rawMrp = "0";
     if (data.variants_price && data.variants_price.length > 0) {
-      return _.get(data, `variants_price[0].MRP_price`, "0");
+      rawMrp = _.get(data, `variants_price[0].MRP_price`, "0");
+    } else {
+      rawMrp = _.get(data, `MRP_price`, "0");
     }
-    // Fallback to direct MRP field
-    return _.get(data, `MRP_price`, "0");
+    const numMrp = parseFloat(rawMrp) || 0;
+    const basePrice = Number(getBasePrice());
+    const finalPrice = calculateDiscountedPrice();
+    const productGst = Number(_.get(data, "GST", 0));
+    const userRole = user?.role || 'Customer';
+    const isCustomer = userRole === "Customer" || userRole === "user";
+
+    if (isCustomer && productGst > 0 && numMrp > 0) {
+      if (numMrp <= finalPrice || numMrp <= basePrice) {
+        return Math.round(numMrp * (1 + productGst / 100));
+      }
+    }
+    return numMrp;
   };
 
   const calculateDiscountedPrice = () => {
     try {
       const basePrice = Number(getBasePrice());
       const userRole = user?.role || 'Customer';
+      const productGst = Number(_.get(data, "GST", 0));
 
-
-
-      if (!data.quantity_discount_splitup || !data.quantity_discount_splitup.length) {
-        return basePrice;
+      let discountValue = 0;
+      if (data.quantity_discount_splitup && data.quantity_discount_splitup.length) {
+        const firstQuantityTier = data.quantity_discount_splitup[0];
+        const discountField = getRoleDiscountField(userRole);
+        discountValue = _.get(firstQuantityTier, discountField, 0) || 0;
       }
 
-      const firstQuantityTier = data.quantity_discount_splitup[0];
-      const discountField = getRoleDiscountField(userRole);
-      const discountValue = _.get(firstQuantityTier, discountField, 0);
-
       // Use GST_DISCOUNT_HELPER to calculate final price
-      const finalPrice = (userRole == "Customer" || userRole == "user") ? GST_DISCOUNT_HELPER(discountValue, basePrice, 18) : DISCOUNT_HELPER(discountValue, basePrice);
+      const finalPrice = (userRole == "Customer" || userRole == "user") 
+        ? GST_DISCOUNT_HELPER(discountValue, basePrice, productGst) 
+        : DISCOUNT_HELPER(discountValue, basePrice);
 
       return finalPrice;
     } catch (error) {
@@ -321,10 +334,12 @@ const SimpleProductCard = ({ data }) => {
                   }`}>
                   {displayPrice}
                 </span>
-                <span className={`text-sm lg:text-lg line-through ml-2 ${isSoldOut ? 'text-gray-500' : 'text-primary'
-                  }`}>
-                  {formatPrice(getMrpPrice())}
-                </span>
+                {getMrpPrice() > calculateDiscountedPrice() && (
+                  <span className={`text-sm lg:text-lg line-through ml-2 ${isSoldOut ? 'text-gray-500' : 'text-primary'
+                    }`}>
+                    {formatPrice(getMrpPrice())}
+                  </span>
+                )}
               </motion.div>
 
               <motion.div

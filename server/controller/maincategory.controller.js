@@ -24,7 +24,14 @@ const buildQuery = (param) => {
 
 const addmain = async (req, res) => {
   try {
-    const result = await MainCategorySchema.create(req.body);
+    const payload = { ...req.body };
+    if (!payload.slug && payload.main_category_name) {
+      payload.slug = String(payload.main_category_name).trim().replace(/\s+/g, "-");
+    }
+    if (payload.category_active_status !== undefined && payload.Add_to_nav === undefined) {
+      payload.Add_to_nav = Boolean(payload.category_active_status);
+    }
+    const result = await MainCategorySchema.create(payload);
     return successResponse(res, ADD_MAIN_CATEGORY);
   } catch (err) {
     console.log(err);
@@ -157,7 +164,14 @@ const getmain = async (req, res) => {
 const editMain = async (req, res) => {
   const { categoryId = "" } = req.params;
   try {
-    const result = await MainCategorySchema.findByIdAndUpdate(categoryId, { $set: req.body });
+    const payload = { ...req.body };
+    if (payload.main_category_name && !payload.slug) {
+      payload.slug = String(payload.main_category_name).trim().replace(/\s+/g, "-");
+    }
+    if (payload.category_active_status !== undefined && payload.Add_to_nav === undefined) {
+      payload.Add_to_nav = Boolean(payload.category_active_status);
+    }
+    const result = await MainCategorySchema.findByIdAndUpdate(categoryId, { $set: payload });
 
     return successResponse(res, EDIT_MAIN_CATEGORY_SUCCESS);
   } catch (error) {
