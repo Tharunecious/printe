@@ -2090,15 +2090,24 @@ const ProductDetails = ({
     if (!quantity) return 0;
     return ((getOriginalUnitPrice() - getUnitPrice()) * quantity).toFixed(2);
   };
-  const calculateTotalSavings = () =>
-    (parseFloat(calculateMRPSavings()) + parseFloat(calculateDiscountSavings())).toFixed(2);
+  const calculateTotalSavings = () => {
+    if (!quantity) return 0;
+    const mrpTotal = parseFloat(calculateMRPTotalPrice());
+    const dealTotal = parseFloat(calculateTotalPrice());
+    const effectiveDeal = Math.max(0, dealTotal - (appliedGiveawayCoupon ? Number(couponDiscount || 0) : 0));
+    if (mrpTotal > effectiveDeal) {
+      return (mrpTotal - effectiveDeal).toFixed(2);
+    }
+    return (parseFloat(calculateMRPSavings()) + parseFloat(calculateDiscountSavings()) + (appliedGiveawayCoupon ? Number(couponDiscount || 0) : 0)).toFixed(2);
+  };
 
   const calculateDealPercentageDiscount = () => {
     if (!quantity) return 0;
     const mrpTotal = parseFloat(calculateMRPTotalPrice());
     const dealTotal = parseFloat(calculateTotalPrice());
-    if (mrpTotal === 0 || dealTotal >= mrpTotal) return 0;
-    return Math.round(((mrpTotal - dealTotal) / mrpTotal) * 100);
+    const effectiveDeal = Math.max(0, dealTotal - (appliedGiveawayCoupon ? Number(couponDiscount || 0) : 0));
+    if (mrpTotal === 0 || effectiveDeal >= mrpTotal) return 0;
+    return Math.round(((mrpTotal - effectiveDeal) / mrpTotal) * 100);
   };
 
   const calculateTotalSavingsPercentage = () => {
@@ -2665,23 +2674,30 @@ const ProductDetails = ({
               >
                 <div className="flex items-center gap-3">
                   {/* Left: stacked strikethrough prices */}
-                  <div className="flex flex-col gap-0.5">
-                    {Number(isPhotoBook ? getMRPUnitPrice() : _.get(data, "MRP_price", 0)) > Number(getUnitPrice()) && (
-                      <span className="text-white/70 text-xs line-through leading-tight whitespace-nowrap">
-                        {formatPrice(Number(isPhotoBook ? getMRPUnitPrice() : _.get(data, "MRP_price", 0)))}
-                      </span>
-                    )}
-                    {Number(_.get(data, "offer_MRP_price", 0)) > Number(getUnitPrice()) && (
-                      <span className="text-white/70 text-xs line-through leading-tight whitespace-nowrap">
-                        {formatPrice(Number(_.get(data, "offer_MRP_price", 0) || _.get(data, "variants_price[0].offer_MRP_price", 0)))}
-                      </span>
-                    )}
-                    {Number(_.get(data, "MRP_price", 0)) > Number(getUnitPrice()) && Number(_.get(data, "MRP_price", 0)) > 0 && (
-                      <span className="bg-yellow-400 text-black font-bold text-[10px] px-1.5 py-0.5 rounded leading-tight w-fit mt-0.5">
-                        {Math.round(((Number(_.get(data, "MRP_price", 0)) - Number(getUnitPrice())) / Number(_.get(data, "MRP_price", 0))) * 100)}% OFF
-                      </span>
-                    )}
-                  </div>
+                  {(() => {
+                    const mrpVal = Number(isPhotoBook ? getMRPUnitPrice() : _.get(data, "MRP_price", 0)) || Number(_.get(data, "variants_price[0].MRP_price", 0));
+                    const offerMrpVal = Number(_.get(data, "offer_MRP_price", 0) || _.get(data, "variants_price[0].offer_MRP_price", 0));
+                    const currVal = Number(getUnitPrice() || 0);
+                    return (mrpVal > currVal || (offerMrpVal > currVal && offerMrpVal !== mrpVal)) ? (
+                      <div className="flex flex-col gap-0.5">
+                        {mrpVal > currVal && (
+                          <span className="text-white/70 text-xs line-through leading-tight whitespace-nowrap">
+                            {formatPrice(mrpVal)}
+                          </span>
+                        )}
+                        {offerMrpVal > currVal && offerMrpVal !== mrpVal && (
+                          <span className="text-white/70 text-xs line-through leading-tight whitespace-nowrap">
+                            {formatPrice(offerMrpVal)}
+                          </span>
+                        )}
+                        {mrpVal > currVal && mrpVal > 0 && (
+                          <span className="bg-yellow-400 text-black font-bold text-[10px] px-1.5 py-0.5 rounded leading-tight w-fit mt-0.5">
+                            {Math.round(((mrpVal - currVal) / mrpVal) * 100)}% OFF
+                          </span>
+                        )}
+                      </div>
+                    ) : null;
+                  })()}
                   {/* Right: current price */}
                   <div className="flex flex-col items-end">
                     <h3 className="text-white text-base font-semibold leading-tight">
@@ -2709,18 +2725,30 @@ const ProductDetails = ({
               >
                 <div className="flex items-center gap-3">
                   {/* Left: stacked strikethrough prices */}
-                  <div className="flex flex-col gap-0.5">
-                    {Number(isPhotoBook ? getMRPUnitPrice() : _.get(data, "MRP_price", 0)) > Number(getUnitPrice()) && (
-                      <span className="text-white/70 text-xs line-through leading-tight whitespace-nowrap">
-                        {formatPrice(Number(isPhotoBook ? getMRPUnitPrice() : _.get(data, "MRP_price", 0)) || Number(_.get(data, "variants_price[0].MRP_price", 0)))}
-                      </span>
-                    )}
-                    {Number(_.get(data, "offer_MRP_price", 0) || _.get(data, "variants_price[0].offer_MRP_price", 0)) > Number(getUnitPrice()) && (
-                      <span className="text-white/70 text-xs line-through leading-tight whitespace-nowrap">
-                        {formatPrice(Number(_.get(data, "offer_MRP_price", 0) || _.get(data, "variants_price[0].offer_MRP_price", 0)))}
-                      </span>
-                    )}
-                  </div>
+                  {(() => {
+                    const mrpVal = Number(isPhotoBook ? getMRPUnitPrice() : _.get(data, "MRP_price", 0)) || Number(_.get(data, "variants_price[0].MRP_price", 0));
+                    const offerMrpVal = Number(_.get(data, "offer_MRP_price", 0) || _.get(data, "variants_price[0].offer_MRP_price", 0));
+                    const currVal = Number(getUnitPrice() || 0);
+                    return (mrpVal > currVal || (offerMrpVal > currVal && offerMrpVal !== mrpVal)) ? (
+                      <div className="flex flex-col gap-0.5">
+                        {mrpVal > currVal && (
+                          <span className="text-white/70 text-xs line-through leading-tight whitespace-nowrap">
+                            {formatPrice(mrpVal)}
+                          </span>
+                        )}
+                        {offerMrpVal > currVal && offerMrpVal !== mrpVal && (
+                          <span className="text-white/70 text-xs line-through leading-tight whitespace-nowrap">
+                            {formatPrice(offerMrpVal)}
+                          </span>
+                        )}
+                        {mrpVal > currVal && mrpVal > 0 && (
+                          <span className="bg-yellow-400 text-black font-bold text-[10px] px-1.5 py-0.5 rounded leading-tight w-fit mt-0.5">
+                            {Math.round(((mrpVal - currVal) / mrpVal) * 100)}% OFF
+                          </span>
+                        )}
+                      </div>
+                    ) : null;
+                  })()}
                   {/* Right: current price */}
                   <div className="flex flex-col items-end">
                     <h3 className="text-white text-base font-semibold leading-tight">

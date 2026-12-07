@@ -698,7 +698,11 @@ const ProductDetailVarient = ({
   const quantityType = _.get(data, "quantity_type", "dropdown");
   const maxQuantity = _.get(data, "max_quantity", 10000);
   const unit = _.get(data, "unit", "pcs");
-  const gst = _.get(data, "GST", 18);
+  const rawGst = _.get(data, "GST", _.get(data, "gst"));
+  const gst =
+    rawGst !== undefined && rawGst !== null && rawGst !== "" && !Number.isNaN(Number(rawGst))
+      ? Number(rawGst)
+      : 18;
 
   // ── Photo Book config resolution ──────────────────────────────────────────
   const isPhotoBook = useMemo(() => {
@@ -771,15 +775,21 @@ const ProductDetailVarient = ({
   }, [data?.is_giveaway, photobookConfig?.is_giveaway, activeTemplate]);
 
   const activeEdition = useMemo(() => {
-    const eds = activeTemplate?.editions || [];
+    const eds = (activeTemplate?.editions || photobookConfig.editions || []).filter(
+      (e) => e.is_available !== false && e.is_active !== false
+    );
     if (eds.length === 0) return null;
     const curVal = String(selectedVariants["Edition"] || "").trim().toLowerCase();
     return (
       eds.find((e) => (e.edition_name || "").trim().toLowerCase() === curVal) || eds[0]
     );
-  }, [activeTemplate, selectedVariants]);
+  }, [activeTemplate, photobookConfig.editions, selectedVariants]);
 
-  const currentSizeName = selectedVariants.sizes || selectedVariants.size;
+  const currentSizeName =
+    selectedVariants.sizes ||
+    selectedVariants.size ||
+    selectedVariants.Sizes ||
+    selectedVariants.Size;
   const currentSizeObj = useMemo(() => {
     return (photobookConfig.sizes || []).find(
       (s) =>
@@ -812,6 +822,12 @@ const ProductDetailVarient = ({
   const availableVariants = useMemo(() => {
     let vars = [...(data?.variants || [])];
     if (isPhotoBook) {
+      // Remove any stale Template/Edition entries from data.variants before merging live photobook_config
+      vars = vars.filter((v) => {
+        const vName = (v.variant_name || "").toLowerCase();
+        return vName !== "template" && vName !== "edition";
+      });
+
       // 1. Merge templates from photobookConfig.templates
       if (templatesList.length > 0) {
         vars.unshift({
@@ -822,35 +838,28 @@ const ProductDetailVarient = ({
             label: tpl.template_name,
           })),
         });
-
-        // 2. Merge editions from the active template ONLY if NOT giveaway
-        if (!isGiveaway) {
-          const editions = activeTemplate?.editions || [];
-          if (editions.length > 0) {
-            vars.splice(1, 0, {
-              variant_name: "Edition",
-              variant_type: "dropdown",
-              options: editions.map((ed) => ({
-                value: ed.edition_name,
-                label: ed.edition_name,
-              })),
-            });
-          }
-        }
       }
 
-      // 3. Merge ALL sizes created in photobook_config.sizes (filtered to supported sizes if configured)
-      let cfgSizes = photobookConfig.sizes || [];
-      if (activeTemplate?.supported_sizes?.length > 0) {
-        const supported = activeTemplate.supported_sizes.map((s) => String(s).toLowerCase().trim());
-        const filtered = cfgSizes.filter((s) =>
-          supported.includes(String(s._id).toLowerCase()) ||
-          supported.includes(String(s.name).toLowerCase().trim())
+      // 2. Merge editions from the active template (or photobookConfig.editions) ONLY if NOT giveaway
+      if (!isGiveaway) {
+        const editions = (activeTemplate?.editions || photobookConfig.editions || []).filter(
+          (ed) => ed.is_available !== false && ed.is_active !== false
         );
-        if (filtered.length > 0) {
-          cfgSizes = filtered;
+        if (editions.length > 0) {
+          const insertIdx = templatesList.length > 0 ? 1 : 0;
+          vars.splice(insertIdx, 0, {
+            variant_name: "Edition",
+            variant_type: "dropdown",
+            options: editions.map((ed) => ({
+              value: ed.edition_name,
+              label: ed.edition_name,
+            })),
+          });
         }
       }
+
+      // 3. Merge ALL available sizes created in photobook_config.sizes
+      const cfgSizes = (photobookConfig.sizes || []).filter((s) => s.is_available !== false);
       if (cfgSizes.length > 0) {
         const sizeVarIdx = vars.findIndex((v) =>
           (v.variant_name || "").toLowerCase().includes("size")
@@ -1117,7 +1126,7 @@ const ProductDetailVarient = ({
     (variants) => {
       // For Photo Book: check if edition or template has specific size pricing
       if (isPhotoBook) {
-        const sizeVal = variants.sizes || variants.size || variants.Sizes;
+        const sizeVal = variants.sizes || variants.size || variants.Sizes || variants.Size;
         const curTplName = String(variants["Template"] || "").trim().toLowerCase();
         const curTpl =
           (photobookConfig.templates || []).find(
@@ -1129,9 +1138,9 @@ const ProductDetailVarient = ({
 
         const curEdName = String(variants["Edition"] || "").trim().toLowerCase();
         const curEd =
-          (curTpl?.editions || []).find(
+          (curTpl?.editions || photobookConfig.editions || []).find(
             (e) => (e.edition_name || "").trim().toLowerCase() === curEdName
-          ) || curTpl?.editions?.[0];
+          ) || (curTpl?.editions || photobookConfig.editions)?.[0];
 
         const sizeObj = (photobookConfig.sizes || []).find(
           (s) =>
@@ -1232,7 +1241,7 @@ const ProductDetailVarient = ({
       if (exact) return exact;
 
       // 2. Partial/size match for Photo Book or when some variants (e.g. Edition) don't have separate price rows
-      const sizeVal = variants.sizes || variants.size || variants.Sizes;
+      const sizeVal = variants.sizes || variants.size || variants.Sizes || variants.Size;
       if (sizeVal) {
         const sizeMatch = data.variants_price.find(
           (vp) =>
@@ -1599,7 +1608,7 @@ const ProductDetailVarient = ({
   const getUnitPricewithoutGst = () => {
     if (isPhotoBook) {
       const withGst = getUnitPrice;
-      return Math.round(withGst / (1 + (gst || 18) / 100));
+      return gst > 0 ? Math.round(withGst / (1 + gst / 100)) : Math.round(withGst);
     }
     const basePrice = Number(_.get(checkOutState, "product_price", 0));
     return Math.round(calculateUnitPriceWithoutGst(basePrice, discountPercentage.percentage));
@@ -1648,23 +1657,45 @@ const ProductDetailVarient = ({
     return 0;
   }, [appliedGiveawayCoupon, calculateTotalPrice, getUnitPrice, checkOutState.product_price]);
   const calculateGstPrice = useCallback(() => (!quantity ? 0 : Number(getUnitPrice).toFixed(2)), [getUnitPrice, quantity]);
-  const calculateMRPTotalPrice = useCallback(() => { if (!quantity) return 0; const mrp = Number(_.get(currentPriceSplitup, "MRP_price", 0)); return (mrp * quantity).toFixed(2); }, [currentPriceSplitup, quantity]);
+  const calculateMRPTotalPrice = useCallback(() => {
+    if (!quantity) return 0;
+    const mrp = Number(_.get(currentPriceSplitup, "MRP_price", 0) || _.get(data, "MRP_price", 0) || _.get(data, "variants_price[0].MRP_price", 0));
+    return (mrp * quantity).toFixed(2);
+  }, [currentPriceSplitup, data, quantity]);
   const calculateOriginalTotalPrice = useCallback(() => (!quantity ? 0 : (getOriginalUnitPrice * quantity).toFixed(2)), [getOriginalUnitPrice, quantity]);
-  const calculateMRPSavings = useCallback(() => { if (!quantity) return 0; const mrp = Number(_.get(currentPriceSplitup, "MRP_price", 0)); return ((mrp - getMRPUnitPrice) * quantity).toFixed(2); }, [currentPriceSplitup, getMRPUnitPrice, quantity]);
-  const calculateDiscountSavings = useCallback(() => (!quantity ? 0 : ((getOriginalUnitPrice - getUnitPrice) * quantity).toFixed(2)), [getOriginalUnitPrice, getUnitPrice, quantity]);
-  const calculateTotalSavings = useCallback(() => (parseFloat(calculateMRPSavings()) + parseFloat(calculateDiscountSavings())).toFixed(2), [calculateMRPSavings, calculateDiscountSavings]);
+  const calculateMRPSavings = useCallback(() => {
+    if (!quantity) return 0;
+    const mrp = Number(_.get(currentPriceSplitup, "MRP_price", 0) || _.get(data, "MRP_price", 0) || _.get(data, "variants_price[0].MRP_price", 0));
+    return Math.max(0, (mrp - getMRPUnitPrice) * quantity).toFixed(2);
+  }, [currentPriceSplitup, data, getMRPUnitPrice, quantity]);
+  const calculateDiscountSavings = useCallback(() => (!quantity ? 0 : Math.max(0, (getOriginalUnitPrice - getUnitPrice) * quantity).toFixed(2)), [getOriginalUnitPrice, getUnitPrice, quantity]);
+  const calculateTotalSavings = useCallback(() => {
+    if (!quantity) return 0;
+    const mrpTotal = parseFloat(calculateMRPTotalPrice());
+    const dealTotal = parseFloat(calculateTotalPrice());
+    const effectiveDeal = Math.max(0, dealTotal - (appliedGiveawayCoupon ? Number(couponDiscount || 0) : 0));
+    if (mrpTotal > effectiveDeal) {
+      return (mrpTotal - effectiveDeal).toFixed(2);
+    }
+    return (parseFloat(calculateMRPSavings()) + parseFloat(calculateDiscountSavings()) + (appliedGiveawayCoupon ? Number(couponDiscount || 0) : 0)).toFixed(2);
+  }, [quantity, calculateMRPTotalPrice, calculateTotalPrice, appliedGiveawayCoupon, couponDiscount, calculateMRPSavings, calculateDiscountSavings]);
   const calculateDealPercentageDiscount = useCallback(() => {
     if (!quantity) return 0;
     const mrpTotal = parseFloat(calculateMRPTotalPrice());
     const dealTotal = parseFloat(calculateTotalPrice());
-    if (mrpTotal === 0 || dealTotal >= mrpTotal) return 0;
-    return Math.round(((mrpTotal - dealTotal) / mrpTotal) * 100);
-  }, [calculateMRPTotalPrice, calculateTotalPrice, quantity]);
+    const effectiveDeal = Math.max(0, dealTotal - (appliedGiveawayCoupon ? Number(couponDiscount || 0) : 0));
+    if (mrpTotal === 0 || effectiveDeal >= mrpTotal) return 0;
+    return Math.round(((mrpTotal - effectiveDeal) / mrpTotal) * 100);
+  }, [calculateMRPTotalPrice, calculateTotalPrice, appliedGiveawayCoupon, couponDiscount, quantity]);
   const calculateTotalSavingsPercentage = useCallback(() => {
     const ts = parseFloat(calculateTotalSavings());
+    const mrpTotal = parseFloat(calculateMRPTotalPrice());
+    if (mrpTotal > 0 && ts > 0) {
+      return Math.min(100, Math.round((ts / mrpTotal) * 100));
+    }
     const ot = parseFloat(calculateOriginalTotalPrice());
-    return ot === 0 ? 0 : ((ts / ot) * 100).toFixed(1);
-  }, [calculateTotalSavings, calculateOriginalTotalPrice]);
+    return ot === 0 ? 0 : Math.min(100, Math.round((ts / ot) * 100));
+  }, [calculateTotalSavings, calculateMRPTotalPrice, calculateOriginalTotalPrice]);
 
   // ── Variant selector renderer ──────────────────────────────────────────────
   const renderVariantSelector = useCallback(
@@ -2539,16 +2570,30 @@ const ProductDetailVarient = ({
               >
                 <div className="flex items-center gap-3">
                   {/* Left: stacked strikethrough prices */}
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-white/70 text-xs line-through leading-tight whitespace-nowrap">
-                      {formatPrice(Number(_.get(currentPriceSplitup, "MRP_price", _.get(data, "variants_price[0].MRP_price", _.get(data, "MRP_price", 0)))))}
-                    </span>
-                    {Number(_.get(currentPriceSplitup, "offer_MRP_price", _.get(data, "offer_MRP_price", 0))) > 0 && (
-                      <span className="text-white/70 text-xs line-through leading-tight whitespace-nowrap">
-                        {formatPrice(Number(_.get(currentPriceSplitup, "offer_MRP_price", _.get(data, "offer_MRP_price", 0))))}
-                      </span>
-                    )}
-                  </div>
+                  {(() => {
+                    const mrpVal = Number(_.get(currentPriceSplitup, "MRP_price", _.get(data, "variants_price[0].MRP_price", _.get(data, "MRP_price", 0))));
+                    const offerMrpVal = Number(_.get(currentPriceSplitup, "offer_MRP_price", _.get(data, "offer_MRP_price", 0)));
+                    const currVal = Number(getUnitPrice || 0);
+                    return (mrpVal > currVal || (offerMrpVal > currVal && offerMrpVal !== mrpVal)) ? (
+                      <div className="flex flex-col gap-0.5">
+                        {mrpVal > currVal && (
+                          <span className="text-white/70 text-xs line-through leading-tight whitespace-nowrap">
+                            {formatPrice(mrpVal)}
+                          </span>
+                        )}
+                        {offerMrpVal > currVal && offerMrpVal !== mrpVal && (
+                          <span className="text-white/70 text-xs line-through leading-tight whitespace-nowrap">
+                            {formatPrice(offerMrpVal)}
+                          </span>
+                        )}
+                        {mrpVal > currVal && mrpVal > 0 && (
+                          <span className="bg-yellow-400 text-black font-bold text-[10px] px-1.5 py-0.5 rounded leading-tight w-fit mt-0.5">
+                            {Math.round(((mrpVal - currVal) / mrpVal) * 100)}% OFF
+                          </span>
+                        )}
+                      </div>
+                    ) : null;
+                  })()}
                   {/* Right: current price */}
                   <div className="flex flex-col items-end">
                     <h3 className="text-white text-base font-semibold leading-tight">
@@ -2569,16 +2614,30 @@ const ProductDetailVarient = ({
               >
                 <div className="flex items-center gap-3">
                   {/* Left: stacked strikethrough prices */}
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-white/70 text-xs line-through leading-tight whitespace-nowrap">
-                      {formatPrice(Number(_.get(currentPriceSplitup, "MRP_price", _.get(data, "variants_price[0].MRP_price", _.get(data, "MRP_price", 0)))))}
-                    </span>
-                    {Number(_.get(currentPriceSplitup, "offer_MRP_price", _.get(data, "offer_MRP_price", 0))) > 0 && (
-                      <span className="text-white/70 text-xs line-through leading-tight whitespace-nowrap">
-                        {formatPrice(Number(_.get(currentPriceSplitup, "offer_MRP_price", _.get(data, "offer_MRP_price", 0))))}
-                      </span>
-                    )}
-                  </div>
+                  {(() => {
+                    const mrpVal = Number(_.get(currentPriceSplitup, "MRP_price", _.get(data, "variants_price[0].MRP_price", _.get(data, "MRP_price", 0))));
+                    const offerMrpVal = Number(_.get(currentPriceSplitup, "offer_MRP_price", _.get(data, "offer_MRP_price", 0)));
+                    const currVal = Number(getUnitPrice || 0);
+                    return (mrpVal > currVal || (offerMrpVal > currVal && offerMrpVal !== mrpVal)) ? (
+                      <div className="flex flex-col gap-0.5">
+                        {mrpVal > currVal && (
+                          <span className="text-white/70 text-xs line-through leading-tight whitespace-nowrap">
+                            {formatPrice(mrpVal)}
+                          </span>
+                        )}
+                        {offerMrpVal > currVal && offerMrpVal !== mrpVal && (
+                          <span className="text-white/70 text-xs line-through leading-tight whitespace-nowrap">
+                            {formatPrice(offerMrpVal)}
+                          </span>
+                        )}
+                        {mrpVal > currVal && mrpVal > 0 && (
+                          <span className="bg-yellow-400 text-black font-bold text-[10px] px-1.5 py-0.5 rounded leading-tight w-fit mt-0.5">
+                            {Math.round(((mrpVal - currVal) / mrpVal) * 100)}% OFF
+                          </span>
+                        )}
+                      </div>
+                    ) : null;
+                  })()}
                   {/* Right: current price */}
                   <div className="flex flex-col items-end">
                     <h3 className="text-white text-base font-semibold leading-tight">
@@ -3010,7 +3069,7 @@ const ProductDetailVarient = ({
                   {appliedGiveawayCoupon
                     ? <>{formatPrice(Math.max(0, Number((calculateTotalPrice() - couponDiscount).toFixed(2))))}</>
                     : user.role === "Dealer" || user.role === "Corporate" || user.role === "bni_user"
-                      ? <>{formatPrice(Gst_HELPER(18, getUnitPrice))}</>
+                      ? <>{formatPrice(Gst_HELPER(gst, getUnitPrice))}</>
                       : <>{formatPrice(calculateGstPrice())}</>}
                   / piece)
                 </strong>

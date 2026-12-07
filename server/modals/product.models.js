@@ -85,6 +85,18 @@ const photobookConfigSchema = new mongoose.Schema(
       type: Number,
       default: 20,
     },
+    page_increment: {
+      type: Number,
+      default: 2,
+    },
+    price_per_extra_page: {
+      type: Number,
+      default: 0,
+    },
+    is_giveaway: {
+      type: Boolean,
+      default: false,
+    },
     supported_sizes: {
       type: [String],
       default: ["8x8", "10x10", "12x12"],
@@ -93,8 +105,24 @@ const photobookConfigSchema = new mongoose.Schema(
       type: [String],
       default: [],
     },
+    sizes: {
+      type: [mongoose.Schema.Types.Mixed],
+      default: [],
+    },
+    templates: {
+      type: [mongoose.Schema.Types.Mixed],
+      default: [],
+    },
+    variants: {
+      type: [mongoose.Schema.Types.Mixed],
+      default: [],
+    },
+    editions: {
+      type: [mongoose.Schema.Types.Mixed],
+      default: [],
+    },
   },
-  { _id: false }
+  { _id: false, strict: false }
 );
 
 // ==========================================
@@ -248,15 +276,15 @@ const productSchema = new mongoose.Schema(
 
     new_product: {
       type: Boolean,
-      required: true,
+      default: false,
     },
     recommended_product: {
       type: Boolean,
-      required: true,
+      default: false,
     },
     popular_product: {
       type: Boolean,
-      required: true,
+      default: false,
     },
 
     MRP_price: {
@@ -265,7 +293,7 @@ const productSchema = new mongoose.Schema(
     },
     offer_MRP_price: {
       type: String,
-      required: true,
+      default: "",
     },
     customer_product_price: {
       type: String,

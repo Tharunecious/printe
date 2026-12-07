@@ -13,11 +13,18 @@ const addProduct = async (req, res) => {
       //   return errorResponse(res, PRODUCT_SEO_TITLE_ALREADYUSED);
       // }
     }
-    const result = await ProductSchema.create(req.body);
+    const payload = {
+      ...req.body,
+      new_product: req.body.new_product ?? false,
+      recommended_product: req.body.recommended_product ?? false,
+      popular_product: req.body.popular_product ?? false,
+      offer_MRP_price: req.body.offer_MRP_price ?? req.body.MRP_price ?? "0",
+    };
+    const result = await ProductSchema.create(payload);
     successResponse(res, PRODUCT_ADDED_SUCCESS, result);
   } catch (error) {
     console.log(error);
-    return errorResponse(res, PRODUCT_ADDED_FAILED);
+    return errorResponse(res, error?.message || PRODUCT_ADDED_FAILED);
   }
 };
 
@@ -186,9 +193,10 @@ const getProduct = async (req, res) => {
     }
     if (req.query.visibilityFilter !== undefined && req.query.visibilityFilter !== "") {
       where.is_visible = req.query.visibilityFilter === "true" || req.query.visibilityFilter === true;
-    }
-    if (req.query.is_visible !== undefined && req.query.is_visible !== "") {
+    } else if (req.query.is_visible !== undefined && req.query.is_visible !== "") {
       where.is_visible = req.query.is_visible === "true" || req.query.is_visible === true;
+    } else if (isAdmin !== "true" && isAdmin !== true) {
+      where.is_visible = { $ne: false };
     }
 
     if (popular) {

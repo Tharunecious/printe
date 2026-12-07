@@ -238,25 +238,84 @@ const addToShoppingCart = async (req, res) => {
         }
       }
 
-      // Backend price calculation: Authoritative calculation including GST
-      const basePages = product.photobook_config?.default_pages || 20;
+      // Backend price calculation: Authoritative calculation (Photo Book prices are inclusive of GST)
+      const pbCfg = product.photobook_config || {};
+      const pbVariants = req.body.photobook_variants || {};
+      const reqTemplateId = String(req.body.photobook_template_id || validatedDesign.template_id || "").trim();
+      const reqTemplateName = String(req.body.photobook_template_name || pbVariants.Template || pbVariants.template || "").trim().toLowerCase();
+      const reqEditionName = String(pbVariants.Edition || pbVariants.edition || "").trim().toLowerCase();
+      const reqSizeName = String(
+        req.body.photobook_size || pbVariants.sizes || pbVariants.size || pbVariants.Sizes || pbVariants.Size || validatedDesign.size || ""
+      ).trim().toLowerCase();
+
+      const pbTemplates = Array.isArray(pbCfg.templates) ? pbCfg.templates : [];
+      const matchedTemplate =
+        pbTemplates.find((t) => reqTemplateId && (String(t._id) === reqTemplateId || String(t.template_id) === reqTemplateId)) ||
+        pbTemplates.find((t) => reqTemplateName && String(t.template_name || "").trim().toLowerCase() === reqTemplateName) ||
+        pbTemplates[0];
+
+      const pbSizes = Array.isArray(pbCfg.sizes) ? pbCfg.sizes : [];
+      const matchedSize =
+        pbSizes.find((s) => reqSizeName && (String(s.name || "").trim().toLowerCase() === reqSizeName || String(s._id || "").trim().toLowerCase() === reqSizeName)) ||
+        pbSizes[0];
+
+      const editionsList = (matchedTemplate?.editions?.length ? matchedTemplate.editions : pbCfg.editions) || [];
+      const matchedEdition =
+        editionsList.find((e) => reqEditionName && String(e.edition_name || "").trim().toLowerCase() === reqEditionName) ||
+        editionsList[0];
+
+      let matchedSizePricing = null;
+      if (matchedEdition?.pricing_by_size) {
+        const pbs = matchedEdition.pricing_by_size;
+        if (matchedSize?._id && pbs[matchedSize._id]) {
+          matchedSizePricing = pbs[matchedSize._id];
+        } else if (matchedSize?.name && pbs[matchedSize.name]) {
+          matchedSizePricing = pbs[matchedSize.name];
+        } else if (reqSizeName) {
+          const key = Object.keys(pbs).find((k) => k.trim().toLowerCase() === reqSizeName);
+          if (key) matchedSizePricing = pbs[key];
+        }
+      }
+
+      const basePages = Number(matchedEdition?.default_pages ?? matchedTemplate?.default_pages ?? pbCfg.default_pages ?? 20);
       const actualPages = validatedDesign.page_count || basePages;
       const extraPages = Math.max(0, actualPages - basePages);
-      const extraPagePrice = Number(product.photobook_config?.price_per_extra_page || 15);
+      const rawExtraPagePrice =
+        matchedSizePricing?.extra_page_price ??
+        matchedEdition?.price_per_extra_page ??
+        matchedTemplate?.price_per_extra_page ??
+        pbCfg.price_per_extra_page;
+      const extraPagePrice =
+        rawExtraPagePrice !== undefined && rawExtraPagePrice !== null && rawExtraPagePrice !== ""
+          ? Number(rawExtraPagePrice) || 0
+          : 0;
       const extraPagesCost = extraPages * extraPagePrice;
-      const basePrice = Number(product.customer_product_price || product.price || 0);
+
+      const resolvedEditionBase = Number(matchedSizePricing?.customer_price || matchedSizePricing?.mrp || 0);
+      const basePrice = resolvedEditionBase > 0
+        ? resolvedEditionBase
+        : Number(req.body.product_price || product.customer_product_price || product.price || 0);
       const unitPrice = basePrice + extraPagesCost;
 
       const requestedQty = parseInt(req.body.product_quantity || req.body.quantity) || 1;
-      const taxableTotal = unitPrice * requestedQty;
-      const gstRate = parseFloat(product.GST || product.gst || 18) || 18;
-      const taxAmount = Number(((taxableTotal * gstRate) / 100).toFixed(2));
-      const computedFinalTotal = Number((taxableTotal + taxAmount).toFixed(2));
+      const rawGst = product.GST ?? product.gst;
+      const gstRate =
+        rawGst !== undefined && rawGst !== null && rawGst !== "" && !Number.isNaN(Number(rawGst))
+          ? Number(rawGst)
+          : 18;
+      const couponDiscountAmt = Number(req.body.coupon_discount || 0);
+      const grossTotal = Number((unitPrice * requestedQty).toFixed(2));
+      const computedFinalTotal = couponDiscountAmt > 0
+        ? Math.max(0, Number((grossTotal - couponDiscountAmt).toFixed(2)))
+        : grossTotal;
+      const taxableTotal = gstRate > 0
+        ? Number((computedFinalTotal / (1 + gstRate / 100)).toFixed(2))
+        : computedFinalTotal;
 
-      // Authoritative pricing: final_total includes GST, final_total_withoutGst is taxable amount
+      // Authoritative pricing: final_total includes product GST (if any), final_total_withoutGst is taxable amount
       req.body.product_price = unitPrice;
-      req.body.cgst = Number((gstRate / 2).toFixed(2));
-      req.body.sgst = Number((gstRate / 2).toFixed(2));
+      req.body.cgst = computedFinalTotal === 0 ? 0 : Number((gstRate / 2).toFixed(2));
+      req.body.sgst = computedFinalTotal === 0 ? 0 : Number((gstRate / 2).toFixed(2));
       req.body.final_total = computedFinalTotal;
       req.body.final_total_withoutGst = taxableTotal;
     }

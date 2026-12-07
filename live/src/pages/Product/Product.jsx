@@ -5,9 +5,9 @@ import React, {
   useRef,
   useMemo,
 } from "react";
-import { useParams, useLocation } from "react-router-dom";
+import { useParams, useLocation, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import { Spin } from "antd";
+import { Spin, Result, Button } from "antd";
 import _ from "lodash";
 import { Helmet } from "react-helmet-async";
 
@@ -549,6 +549,7 @@ const ProductHelmet = ({ productData }) => {
 const Product = () => {
   const { id } = useParams();
   const location = useLocation();
+  const navigate = useNavigate();
   const dispatch = useDispatch();
 
   // ── Redux ──────────────────────────────────────────────────────────────────
@@ -736,8 +737,8 @@ const Product = () => {
     );
   }
 
-  // ── Render: product not found ──────────────────────────────────────────────
-  if (!productData) {
+  // ── Render: product not found (or visibility turned off) ───────────────────
+  if (!productData || productData.is_visible === false) {
     return (
       <>
         <Helmet>
@@ -748,15 +749,21 @@ const Product = () => {
           />
           <meta name="robots" content="noindex, nofollow" />
         </Helmet>
-        <div className="lg:px-8 px-4 w-full lg:w-[90%] mx-auto my-0 py-8">
-          <div className="text-center py-12">
-            <h2 className="text-2xl font-semibold text-gray-700">
-              Product Not Found
-            </h2>
-            <p className="text-gray-500 mt-2">
-              The product you're looking for doesn't exist or has been removed.
-            </p>
-          </div>
+        <div className="flex items-center justify-center min-h-[60vh] px-4 py-12">
+          <Result
+            status="404"
+            title="Product Not Found"
+            subTitle="The product you're looking for doesn't exist, is currently unavailable, or has been removed."
+            extra={
+              <Button
+                type="primary"
+                className="bg-primary"
+                onClick={() => navigate("/")}
+              >
+                Go Home
+              </Button>
+            }
+          />
         </div>
       </>
     );
