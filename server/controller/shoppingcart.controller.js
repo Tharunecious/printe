@@ -287,7 +287,7 @@ const getMyShoppingCart = async (req, res) => {
       { $match: { [identifierField]: userIdentifier } },
       {
         $lookup: {
-          from:         "products",
+          from:         "product",
           localField:   "product_id",
           foreignField: "_id",
           as:           "product_details",
@@ -339,6 +339,7 @@ const getMyShoppingCart = async (req, res) => {
           phone_stand_details:    1,
           phone_number:           1,
           email:                  1,
+          quantity_discount_splitup: "$product_details.quantity_discount_splitup",
           createdAt:              "$created_at",
           updatedAt:              "$updated_at",
           __v:                    1,
@@ -346,14 +347,54 @@ const getMyShoppingCart = async (req, res) => {
       },
     ]);
 
-    const transformedResult = result.map((item) => ({
-      _id:                    item._id,
-      product_id:             item.product_id,
-      product_design_file:    item.product_design_file    || "",
-      FreeDelivery:           item.FreeDelivery            || false,
-      noCustomtation:         item.noCustomtation          || false,
-      DeliveryCharges:        item.DeliveryCharges         || 0,    // inside TN
-      out_of_tn_charge:       item.out_of_tn_charge        || 0,    // outside TN
+    const userRole = req.userData?.role || "Customer";
+    const resolveProductDeliveryFromSplitup = (splitup, qty, role) => {
+      if (!Array.isArray(splitup) || splitup.length === 0) return null;
+      const r = String(role || "").toLowerCase();
+      const qtyKey = r === "dealer" ? "Dealer_quantity" : (r === "corporate" || r === "bni_user") ? "Corporate_quantity" : "Customer_quantity";
+      const inKey = r === "dealer" ? "delivery_charges_dealer" : (r === "corporate" || r === "bni_user") ? "delivery_charges_corporate" : "delivery_charges_customer";
+      const outKey = r === "dealer" ? "delivery_charges_dealer_outer_tn" : (r === "corporate" || r === "bni_user") ? "delivery_charges_corporate_outer_tn" : "delivery_charges_customer_outer_tn";
+      const freeKey = r === "dealer" ? "free_delivery_dealer" : (r === "corporate" || r === "bni_user") ? "free_delivery_corporate" : "free_delivery_customer";
+
+      const targetQty = Number(qty) || 1;
+      const matching = splitup
+        .filter((t) => t[qtyKey] !== undefined && Number(t[qtyKey]) <= targetQty)
+        .sort((a, b) => Number(b[qtyKey]) - Number(a[qtyKey]));
+      const tier = matching[0] || splitup[0];
+      if (!tier) return null;
+
+      return {
+        freeDelivery: Boolean(tier[freeKey]),
+        insideTN: tier[inKey] !== undefined && tier[inKey] !== "" ? Number(tier[inKey]) : null,
+        outsideTN: tier[outKey] !== undefined && tier[outKey] !== "" ? Number(tier[outKey]) : null,
+      };
+    };
+
+    const transformedResult = result.map((item) => {
+      const tierDelivery = resolveProductDeliveryFromSplitup(
+        item.quantity_discount_splitup,
+        item.product_quantity || item.quantity || 1,
+        userRole
+      );
+      const resolvedInsideTN =
+        tierDelivery && tierDelivery.insideTN !== null
+          ? tierDelivery.insideTN
+          : (item.DeliveryCharges || 0);
+      const resolvedOutsideTN =
+        tierDelivery && tierDelivery.outsideTN !== null
+          ? tierDelivery.outsideTN
+          : (item.out_of_tn_charge || 0);
+      const resolvedFreeDelivery = Boolean(item.FreeDelivery || tierDelivery?.freeDelivery);
+
+      return {
+        _id:                    item._id,
+        product_id:             item.product_id,
+        product_design_file:    item.product_design_file    || "",
+        FreeDelivery:           resolvedFreeDelivery,
+        noCustomtation:         item.noCustomtation          || false,
+        DeliveryCharges:        resolvedInsideTN,             // inside TN
+        out_of_tn_charge:       resolvedOutsideTN,            // outside TN
+        quantity_discount_splitup: item.quantity_discount_splitup || [],
       BrandingCharges:        item.BrandingCharges         || 0,    // flat, one-time per order
       product_image:          item.product_image           || "",
       product_name:           item.product_name            || "",
@@ -388,7 +429,8 @@ const getMyShoppingCart = async (req, res) => {
       createdAt:              item.createdAt,
       updatedAt:              item.updatedAt,
       __v:                    item.__v || 0,
-    }));
+    };
+    });
 
     return res.status(200).json({ message: "", data: transformedResult });
 

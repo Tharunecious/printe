@@ -137,37 +137,73 @@ const isTamilNaduState = (state) => {
   return n === 'tamilnadu' || n === 'tn';
 };
 
-const isInsideTamilNadu = (state, pincode) => {
+const isInsideTamilNadu = (state, pincode, pincodeResolved = false) => {
+  if (pincodeResolved && state) {
+    return isTamilNaduState(state);
+  }
   const pin = String(pincode || '').trim();
-  if (pin.length >= 3) {
+  if (/^\d{6}$/.test(pin)) {
     const prefix = parseInt(pin.substring(0, 3), 10);
     // Tamil Nadu & Puducherry PIN codes start with 600 through 649
-    if (prefix >= 600 && prefix <= 649) return true;
+    return prefix >= 600 && prefix <= 649;
   }
   if (state) {
-    const n = String(state).trim().toLowerCase().replace(/\s+/g, '');
-    if (n === 'tamilnadu' || n === 'tn') return true;
+    return isTamilNaduState(state);
   }
   return false;
 };
 
-const getItemDeliveryCharge = (item, isTamilNadu) => {
+const resolveTierChargesFromItem = (item, userRole) => {
+  const splitup = item?.quantity_discount_splitup;
+  if (!Array.isArray(splitup) || splitup.length === 0) return null;
+
+  const r = String(userRole || '').toLowerCase();
+  const qtyKey = r === 'dealer' ? 'Dealer_quantity' : (r === 'corporate' || r === 'bni_user') ? 'Corporate_quantity' : 'Customer_quantity';
+  const inKey = r === 'dealer' ? 'delivery_charges_dealer' : (r === 'corporate' || r === 'bni_user') ? 'delivery_charges_corporate' : 'delivery_charges_customer';
+  const outKey = r === 'dealer' ? 'delivery_charges_dealer_outer_tn' : (r === 'corporate' || r === 'bni_user') ? 'delivery_charges_corporate_outer_tn' : 'delivery_charges_customer_outer_tn';
+  const freeKey = r === 'dealer' ? 'free_delivery_dealer' : (r === 'corporate' || r === 'bni_user') ? 'free_delivery_corporate' : 'free_delivery_customer';
+
+  const targetQty = Number(item.product_quantity || item.quantity || 1);
+  const matching = splitup
+    .filter((t) => t[qtyKey] !== undefined && Number(t[qtyKey]) <= targetQty)
+    .sort((a, b) => Number(b[qtyKey]) - Number(a[qtyKey]));
+  const tier = matching[0] || splitup[0];
+  if (!tier) return null;
+
+  return {
+    freeDelivery: Boolean(tier[freeKey]),
+    insideTN: tier[inKey] !== undefined && tier[inKey] !== '' ? Number(tier[inKey]) : null,
+    outsideTN: tier[outKey] !== undefined && tier[outKey] !== '' ? Number(tier[outKey]) : null,
+  };
+};
+
+const getItemDeliveryCharge = (item, isTamilNadu, userRole) => {
   if (item.FreeDelivery) return 0;
   if (isPhotoFrame(item)) {
     if (getPickupFromOffice(item)) return 0;
     if (!getDeliveryToHome(item)) return 0;
   }
+  const tierCharges = resolveTierChargesFromItem(item, userRole);
+  if (tierCharges?.freeDelivery) return 0;
+
   if (!isTamilNadu) {
+    const tierOut = tierCharges?.outsideTN;
+    if (tierOut !== null && tierOut !== undefined && !Number.isNaN(tierOut)) return tierOut;
     const out = Number(item.out_of_tn_charge || item.delivery_charges_outer_tn || item.delivery_charges_customer_outer_tn || 0);
     if (out > 0) return out;
-    const std = Number(item.DeliveryCharges || 0);
+    const std = tierCharges?.insideTN !== null && tierCharges?.insideTN !== undefined
+      ? tierCharges.insideTN
+      : Number(item.DeliveryCharges || 0);
     return std > 0 ? std + 40 : 100;
+  }
+  if (tierCharges?.insideTN !== null && tierCharges?.insideTN !== undefined && !Number.isNaN(tierCharges.insideTN)) {
+    return tierCharges.insideTN;
   }
   return Number(item.DeliveryCharges) || 0;
 };
 
-const getTotalDeliveryCharge = (cartData, isTamilNadu) =>
-  _.sum(cartData.map((i) => getItemDeliveryCharge(i, isTamilNadu)));
+const getTotalDeliveryCharge = (cartData, isTamilNadu, userRole) =>
+  _.sum(cartData.map((i) => getItemDeliveryCharge(i, isTamilNadu, userRole)));
 
 // ─── Design atoms ──────────────────────────────────────────────────────────────
 
@@ -255,7 +291,7 @@ const iStyle = (hasIcon = true, overrides = {}) => ({
 
 // ─── Pricing helpers ──────────────────────────────────────────────────────────
 // Subtotal already includes GST, so no additional predefined 18% GST is added.
-const calcPrices = (cartData, appliedCoupon, paymentOption, isTamilNaduDelivery, hasValidPincode) => {
+const calcPrices = (cartData, appliedCoupon, paymentOption, isTamilNaduDelivery, hasValidPincode, userRole) => {
   const subtotal = _.sum(cartData.map((i) => Number(i.final_total) || Number(i.final_total_withoutGst) || 0));
 
   const isAllFreeDelivery = cartData.length > 0 && cartData.every((i) =>
@@ -266,7 +302,7 @@ const calcPrices = (cartData, appliedCoupon, paymentOption, isTamilNaduDelivery,
   // Otherwise, shipping is only calculated when a valid 6-digit pincode is entered; otherwise null.
   const rawDelivery = isAllFreeDelivery
     ? 0
-    : (hasValidPincode ? getTotalDeliveryCharge(cartData, isTamilNaduDelivery) : null);
+    : (hasValidPincode ? getTotalDeliveryCharge(cartData, isTamilNaduDelivery, userRole) : null);
 
   const isShippingCoupon = appliedCoupon?.discountType === 'shipping';
 
@@ -296,7 +332,7 @@ const NewCheckout = () => {
   const { user }     = useSelector((s) => s.authSlice);
   const location     = useLocation();
   const navigate     = useNavigate();
-  const selectedProducts = location.state?.selectedProducts || [];
+  const selectedProducts = location.state?.selectedProducts;
 
   const [loading, setLoading]             = useState(false);
   const [error, setError]                 = useState('');
@@ -322,8 +358,8 @@ const NewCheckout = () => {
 
   const addresses          = _.get(user, 'addresses', []);
   const hasValidPincode    = /^\d{6}$/.test(String(formData.pincode || '').trim());
-  const isTN               = hasValidPincode ? isInsideTamilNadu(formData.state, formData.pincode) : false;
-  const calc               = calcPrices(cartData, appliedCoupon, paymentOption, isTN, hasValidPincode);
+  const isTN               = hasValidPincode ? isInsideTamilNadu(formData.state, formData.pincode, pincodeResolved) : false;
+  const calc               = calcPrices(cartData, appliedCoupon, paymentOption, isTN, hasValidPincode, user?.role);
   const pincodeTimer       = useRef(null);
 
   // Guards
@@ -367,8 +403,32 @@ const NewCheckout = () => {
       }
     };
 
-    if (selectedProducts.length > 0) {
+    if (selectedProducts && selectedProducts.length > 0) {
       handleCartData(selectedProducts);
+      const missingProductCharges = selectedProducts.some(
+        (item) => !Array.isArray(item.quantity_discount_splitup)
+      );
+      if (missingProductCharges) {
+        getMyShoppingCart().then((res) => {
+          const freshItems = _.get(res, "data.data", []);
+          if (freshItems.length > 0) {
+            const byId = new Map(freshItems.map((fi) => [String(fi._id), fi]));
+            setCartData((prev) =>
+              prev.map((item) => {
+                const fresh = byId.get(String(item._id));
+                if (!fresh) return item;
+                return {
+                  ...item,
+                  DeliveryCharges: fresh.DeliveryCharges,
+                  out_of_tn_charge: fresh.out_of_tn_charge,
+                  FreeDelivery: fresh.FreeDelivery,
+                  quantity_discount_splitup: fresh.quantity_discount_splitup || [],
+                };
+              })
+            );
+          }
+        }).catch(() => {});
+      }
     } else {
       getMyShoppingCart().then((res) => {
         const items = _.get(res, "data.data", []);
@@ -438,7 +498,7 @@ const NewCheckout = () => {
     try {
       setCouponLoading(true); setCouponError('');
       const subtotal    = _.sum(cartData.map((i) => Number(i.final_total) || Number(i.final_total_withoutGst) || 0));
-      const delivery    = getTotalDeliveryCharge(cartData, isTN);
+      const delivery    = getTotalDeliveryCharge(cartData, isTN, user?.role);
       const orderAmount = parseFloat((subtotal + delivery).toFixed(2));
       const cartItems   = cartData.map((item) => ({
         productId:  item.product_id?.$oid  || String(item.product_id  || item.productId  || ''),
@@ -615,7 +675,7 @@ const NewCheckout = () => {
 
   const handlePincodeChange = useCallback((e) => {
     const pin = e.target.value.replace(/\D/g, '').slice(0, 6);
-    setFormData((p) => ({ ...p, pincode: pin, ...(pin.length < 6 ? { city: '', state: '' } : {}) }));
+    setFormData((p) => ({ ...p, pincode: pin, city: '', state: '' }));
     setFieldErrors((p) => ({ ...p, pincode: '' }));
     setError(''); setPincodeResolved(false); setPincodeError('');
     clearTimeout(pincodeTimer.current);
@@ -959,7 +1019,7 @@ const NewCheckout = () => {
                     const pickup  = getPickupFromOffice(item);
                     const toHome  = getDeliveryToHome(item);
                     const isItemFree = item.FreeDelivery || (isFrame && (pickup || !toHome));
-                    const charge  = hasValidPincode ? getItemDeliveryCharge(item, isTN) : null;
+                    const charge  = hasValidPincode ? getItemDeliveryCharge(item, isTN, user?.role) : null;
                     return (
                       <div key={item._id} style={{
                         display: 'flex', gap: 12, paddingTop: 12, paddingBottom: 12,

@@ -215,6 +215,7 @@ const getAllSubProduct = async (req, res) => {
           sub_category_name: { $first: "$sub_category_name" },
           slug: { $first: "$slug" },
           sub_category_image: { $first: "$sub_category_image" },
+          whatsapp_share_image: { $first: "$whatsapp_share_image" },
           select_main_category: { $first: "$select_main_category" },
           sub_product_category_details: {
             $push: {
@@ -297,6 +298,7 @@ const getSubcategoryProductsBySlug = async (req, res) => {
           slug: 1,
           sub_category_image: 1,
           sub_category_banner_image: 1,
+          whatsapp_share_image: 1,
           position: 1,
           products: 1
         }
@@ -327,8 +329,12 @@ const deletesubcategory = async (req, res) => {
 
 const editsubcategory = async (req, res) => {
   try {
-    const result = await SubcategorySchema.findByIdAndUpdate({ _id: req.params.id }, req.body);
-    return successResponse(res, "error", result);
+    const result = await SubcategorySchema.findByIdAndUpdate(
+      { _id: req.params.id },
+      { $set: req.body },
+      { new: true }
+    );
+    return successResponse(res, "Subcategory updated successfully", result);
   } catch (err) {
     console.log(err);
     return errorResponse(res, "err");

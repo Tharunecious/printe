@@ -27,6 +27,11 @@ const subcategorySchema = Schema(
       type: String,
       required: true,
     },
+    whatsapp_share_image: {
+      type: String,
+      required: false,
+      default: "",
+    },
     nav_menu_square_image: {
       type: String,
       required: false,

@@ -3,6 +3,7 @@ import Breadcrumbs from "../../components/cards/Breadcrumbs";
 import { useEffect, useState } from "react";
 import { getAllSubCategoryProducts,getSubcategoryBySlug } from "../../helper/api_helper";
 import _ from "lodash";
+import { Helmet } from "react-helmet-async";
 import GridList from "../../components/Lists/GridList";
 import CarouselListLoadingSkeleton from "../../components/LoadingSkeletons/CarouselListLoadingSkeleton";
 
@@ -10,6 +11,7 @@ const SubcategoryProduct = () => {
   const params = useParams();
 
   const [productDatas, setProductData] = useState([]);
+  const [subcategoryData, setSubcategoryData] = useState(null);
   const [bannearDatas, setBannearDatas] = useState("");
 
   const [loading, setLoading] = useState(false);
@@ -20,9 +22,11 @@ const SubcategoryProduct = () => {
       const result =  _.get(params, "id", "");
       
       const subcategoryResult = await getSubcategoryBySlug(result);
-      setBannearDatas(subcategoryResult.data.data.sub_category_banner_image)
+      const subData = subcategoryResult?.data?.data || null;
+      setSubcategoryData(subData);
+      setBannearDatas(subData?.sub_category_banner_image || "");
 
-      const newproducts=await getAllSubCategoryProducts(subcategoryResult.data.data._id)
+      const newproducts = await getAllSubCategoryProducts(subData?._id);
       
       
       
@@ -72,8 +76,33 @@ const SubcategoryProduct = () => {
   });
 
 
+  const subCategoryTitle = subcategoryData?.sub_category_name || _.get(params, "id", "").replace(/-/g, " ");
+  const rawShareImage = subcategoryData?.whatsapp_share_image || subcategoryData?.sub_category_image || "";
+  const ogShareImage = rawShareImage
+    ? (rawShareImage.startsWith("http://") ? rawShareImage.replace("http://", "https://") : rawShareImage)
+    : "";
+  const canonicalUrl = typeof window !== "undefined" ? window.location.href : "";
+  const ogTitle = subCategoryTitle ? `${subCategoryTitle} | Printe` : "Printe";
+  const ogDescription = subCategoryTitle
+    ? `Explore custom ${subCategoryTitle} products on Printe. Personalize and order online with fast delivery across India.`
+    : "Explore custom products on Printe.";
+
   return (
     <div className="min-h-screen bg-gray-50">
+      <Helmet>
+        <title>{ogTitle}</title>
+        <meta name="description" content={ogDescription} />
+        <meta property="og:type" content="website" />
+        <meta property="og:title" content={ogTitle} />
+        <meta property="og:description" content={ogDescription} />
+        {canonicalUrl && <meta property="og:url" content={canonicalUrl} />}
+        {ogShareImage && <meta property="og:image" content={ogShareImage} />}
+        {ogShareImage && <meta property="og:image:secure_url" content={ogShareImage} />}
+        <meta name="twitter:card" content="summary_large_image" />
+        <meta name="twitter:title" content={ogTitle} />
+        <meta name="twitter:description" content={ogDescription} />
+        {ogShareImage && <meta name="twitter:image" content={ogShareImage} />}
+      </Helmet>
       <div className="">
         {/* Header Section with Breadcrumbs */}
 

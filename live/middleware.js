@@ -2,7 +2,7 @@ import { next } from '@vercel/functions';
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 export const config = {
-  matcher: '/product/:path*',
+  matcher: ['/product/:path*', '/category/:path*'],
 };
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -50,6 +50,73 @@ const getBestImage = (p) => {
   }
   return DEFAULT_OG_IMAGE;
 };
+
+const getBestSubcategoryImage = (subcat) => {
+  const candidates = [subcat?.whatsapp_share_image, subcat?.sub_category_image];
+  for (const c of candidates) {
+    const url = toAbsImage(c);
+    if (url !== DEFAULT_OG_IMAGE) return url;
+  }
+  return DEFAULT_OG_IMAGE;
+};
+
+// ─── Build OG HTML for Subcategory crawlers ───────────────────────────────────
+function buildSubcategoryOgHtml(subcat, canonicalUrl) {
+  const name = (subcat.sub_category_name || '').trim();
+  const mainName = (subcat.select_main_category?.main_category_name || '').trim();
+  const title = name
+    ? `${name}${mainName ? ` - ${mainName}` : ''} | ${SITE_NAME}`
+    : `${SITE_NAME} | Category`;
+
+  const description = clamp(
+    name
+      ? `Explore custom ${name} products${mainName ? ` in ${mainName}` : ''} on ${SITE_NAME}. Personalize and order online with fast delivery across India.`
+      : DEFAULT_DESCRIPTION,
+    155
+  );
+
+  const ogImage = getBestSubcategoryImage(subcat);
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${esc(title)}</title>
+  <meta name="description" content="${esc(description)}" />
+  <meta name="robots" content="index, follow, max-image-preview:large" />
+  <link rel="canonical" href="${esc(canonicalUrl)}" />
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="${esc(SITE_NAME)}" />
+  <meta property="og:locale" content="en_IN" />
+  <meta property="og:title" content="${esc(title)}" />
+  <meta property="og:description" content="${esc(description)}" />
+  <meta property="og:url" content="${esc(canonicalUrl)}" />
+  <meta property="og:image" content="${esc(ogImage)}" />
+  <meta property="og:image:secure_url" content="${esc(ogImage)}" />
+  <meta property="og:image:type" content="image/jpeg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="${esc(title)}" />
+
+  <!-- Twitter / X Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:site" content="${esc(TWITTER_HANDLE)}" />
+  <meta name="twitter:creator" content="${esc(TWITTER_HANDLE)}" />
+  <meta name="twitter:title" content="${esc(title)}" />
+  <meta name="twitter:description" content="${esc(description)}" />
+  <meta name="twitter:image" content="${esc(ogImage)}" />
+  <meta name="twitter:url" content="${esc(canonicalUrl)}" />
+</head>
+<body>
+  <h1>${esc(title)}</h1>
+  <p>${esc(description)}</p>
+  <a href="${esc(canonicalUrl)}">View ${esc(name || 'category')} on ${esc(SITE_NAME)}</a>
+</body>
+</html>`;
+}
 
 const esc = (s = '') =>
   String(s)
@@ -171,8 +238,53 @@ export default async function middleware(request) {
   // Real browsers: serve the SPA as-is — no proxy, no delay
   if (!BOT_UA_REGEX.test(ua)) return next();
 
+  const url = new URL(request.url);
+  const segments = url.pathname.replace(/^\/+|\/+$/g, '').split('/');
+
+  // Handle Subcategory pages: /category/:categorySlug/:subcategorySlug or /category/:subcategorySlug
+  if (segments[0] === 'category' && segments.length >= 2) {
+    const subSlug = segments.length >= 3 ? segments[2] : segments[1];
+    if (!subSlug) return next();
+
+    const canonical = `${DOMAIN}${url.pathname.replace(/\/$/, '')}`;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 4000);
+
+    try {
+      const apiRes = await fetch(
+        `${API_BASE}/category/client/sub-category/${encodeURIComponent(subSlug)}/products`,
+        {
+          headers: { 'user-agent': ua, accept: 'application/json' },
+          signal: controller.signal,
+        },
+      );
+
+      if (!apiRes.ok) {
+        console.error(`[og-middleware] Subcategory API ${apiRes.status} for: ${subSlug}`);
+        return next();
+      }
+
+      const json = await apiRes.json();
+      const subcat = Array.isArray(json?.data) ? json.data[0] : json?.data;
+      if (!subcat) return next();
+
+      return new Response(buildSubcategoryOgHtml(subcat, canonical), {
+        status: 200,
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'public, s-maxage=300, stale-while-revalidate=600',
+        },
+      });
+    } catch (err) {
+      console.error('[og-middleware] failed for subcategory slug:', subSlug, err?.message);
+      return next();
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   // Extract slug from /product/<slug>
-  const url  = new URL(request.url);
+  if (segments[0] !== 'product') return next();
   const slug = url.pathname.replace(/^\/product\//, '').replace(/\/$/, '');
   if (!slug) return next();
 
